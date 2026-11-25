@@ -4,6 +4,8 @@ import { useState } from 'react'
 import { supabase } from '@/utils/supabase' // Adjust path if your utils folder is located elsewhere
 import { useRouter } from 'next/navigation'
 
+
+
 export default function LoginPage() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
