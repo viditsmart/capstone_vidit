@@ -1,10 +1,8 @@
 'use client'
 
 import { useState } from 'react'
-import { supabase } from '@/utils/supabase' // Adjust path if your utils folder is located elsewhere
+import { supabase } from '@/utils/supabase'
 import { useRouter } from 'next/navigation'
-
-
 
 export default function LoginPage() {
   const [email, setEmail] = useState('')
@@ -14,15 +12,17 @@ export default function LoginPage() {
   const [successMsg, setSuccessMsg] = useState('')
   const router = useRouter()
 
-  // Handle User Signup
   const handleSignUp = async () => {
     setLoading(true)
     setErrorMsg('')
     setSuccessMsg('')
 
-    const { data, error } = await supabase.auth.signUp({
+    const { error } = await supabase.auth.signUp({
       email,
       password,
+      options: {
+        emailRedirectTo: `${window.location.origin}/dashboard`,
+      },
     })
 
     if (error) {
@@ -33,13 +33,13 @@ export default function LoginPage() {
     setLoading(false)
   }
 
-  // Handle User Login
-  const handleLogin = async () => {
+  const handleLogin = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault()
     setLoading(true)
     setErrorMsg('')
     setSuccessMsg('')
 
-    const { data, error } = await supabase.auth.signInWithPassword({
+    const { error } = await supabase.auth.signInWithPassword({
       email,
       password,
     })
@@ -47,8 +47,8 @@ export default function LoginPage() {
     if (error) {
       setErrorMsg(error.message)
     } else {
-      // Redirect to your main app dashboard after successful login
-      router.push('/dashboard') 
+      router.refresh()
+      router.push('/dashboard')
     }
     setLoading(false)
   }
@@ -71,7 +71,7 @@ export default function LoginPage() {
           </div>
         )}
 
-        <form className="space-y-4">
+        <form onSubmit={handleLogin} className="space-y-4">
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1">Email</label>
             <input
@@ -98,8 +98,7 @@ export default function LoginPage() {
 
           <div className="flex gap-4 pt-2">
             <button
-              type="button"
-              onClick={handleLogin}
+              type="submit"
               disabled={loading}
               className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold py-2 rounded-lg transition-colors"
             >
