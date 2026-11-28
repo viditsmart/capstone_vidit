@@ -21,7 +21,13 @@ export default function HomePage() {
             href="/login"
             className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold py-3 px-4 rounded-lg transition-colors text-center shadow-lg"
           >
-            Log In / Sign Up
+            Log In
+          </Link>
+          <Link
+            href="/signup"
+            className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold py-3 px-4 rounded-lg transition-colors text-center shadow-lg"
+          >
+            Sign Up
           </Link>
           <Link
             href="/dashboard"

@@ -1,43 +1,21 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, FormEvent } from 'react'
 import { supabase } from '@/utils/supabase'
 import { useRouter } from 'next/navigation'
+import Link from 'next/link'
 
 export default function LoginPage() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [loading, setLoading] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
-  const [successMsg, setSuccessMsg] = useState('')
   const router = useRouter()
 
-  const handleSignUp = async () => {
+  const handleLogin = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
     setLoading(true)
     setErrorMsg('')
-    setSuccessMsg('')
-
-    const { error } = await supabase.auth.signUp({
-      email,
-      password,
-      options: {
-        emailRedirectTo: `${window.location.origin}/dashboard`,
-      },
-    })
-
-    if (error) {
-      setErrorMsg(error.message)
-    } else {
-      setSuccessMsg('Check your email for the confirmation link!')
-    }
-    setLoading(false)
-  }
-
-  const handleLogin = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault()
-    setLoading(true)
-    setErrorMsg('')
-    setSuccessMsg('')
 
     const { error } = await supabase.auth.signInWithPassword({
       email,
@@ -46,18 +24,22 @@ export default function LoginPage() {
 
     if (error) {
       setErrorMsg(error.message)
+      setLoading(false)
     } else {
       router.refresh()
       router.push('/dashboard')
     }
-    setLoading(false)
   }
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col items-center justify-center p-4">
       <div className="w-full max-w-md bg-slate-900 border border-slate-800 rounded-xl p-8 shadow-2xl">
-        <h1 className="text-2xl font-bold text-center mb-2 text-emerald-400">Loot Drop Fitness</h1>
-        <p className="text-sm text-slate-400 text-center mb-6">Log workouts. Earn XP. Claim your loot.</p>
+        <h1 className="text-2xl font-bold text-center mb-1 text-emerald-400">
+          Welcome Back, Player
+        </h1>
+        <p className="text-sm text-slate-400 text-center mb-6">
+          Log in to access your dashboard and loot inventory.
+        </p>
 
         {errorMsg && (
           <div className="bg-red-950/50 border border-red-800 text-red-200 text-sm p-3 rounded-lg mb-4">
@@ -65,15 +47,11 @@ export default function LoginPage() {
           </div>
         )}
 
-        {successMsg && (
-          <div className="bg-emerald-950/50 border border-emerald-800 text-emerald-200 text-sm p-3 rounded-lg mb-4">
-            {successMsg}
-          </div>
-        )}
-
         <form onSubmit={handleLogin} className="space-y-4">
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1">Email</label>
+            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1">
+              Email
+            </label>
             <input
               type="email"
               value={email}
@@ -85,7 +63,9 @@ export default function LoginPage() {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1">Password</label>
+            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1">
+              Password
+            </label>
             <input
               type="password"
               value={password}
@@ -96,24 +76,21 @@ export default function LoginPage() {
             />
           </div>
 
-          <div className="flex gap-4 pt-2">
-            <button
-              type="submit"
-              disabled={loading}
-              className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold py-2 rounded-lg transition-colors"
-            >
-              {loading ? 'Loading...' : 'Log In'}
-            </button>
-            <button
-              type="button"
-              onClick={handleSignUp}
-              disabled={loading}
-              className="flex-1 bg-slate-800 hover:bg-slate-700 text-emerald-400 font-bold py-2 rounded-lg transition-colors border border-emerald-500/30"
-            >
-              {loading ? 'Loading...' : 'Sign Up'}
-            </button>
-          </div>
+          <button
+            type="submit"
+            disabled={loading}
+            className="w-full bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-slate-950 font-bold py-2.5 rounded-lg transition-colors mt-2"
+          >
+            {loading ? 'Logging in...' : 'Log In'}
+          </button>
         </form>
+
+        <p className="text-xs text-slate-400 text-center mt-6">
+          First time here?{' '}
+          <Link href="/signup" className="text-emerald-400 hover:underline font-semibold">
+            Create an account
+          </Link>
+        </p>
       </div>
     </div>
   )
