@@ -10,12 +10,14 @@ export default function LoginPage() {
   const [password, setPassword] = useState('')
   const [loading, setLoading] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
+  const [infoMsg, setInfoMsg] = useState('')
   const router = useRouter()
 
   const handleLogin = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     setLoading(true)
     setErrorMsg('')
+    setInfoMsg('')
 
     const { error } = await supabase.auth.signInWithPassword({
       email,
@@ -31,6 +33,28 @@ export default function LoginPage() {
     }
   }
 
+  const handleForgotPassword = async () => {
+    setErrorMsg('')
+    setInfoMsg('')
+
+    if (!email.trim()) {
+      setErrorMsg('Enter your email address above first, then click "Forgot password?".')
+      return
+    }
+
+    setLoading(true)
+    const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+      redirectTo: `${window.location.origin}/reset-password`,
+    })
+
+    if (error) {
+      setErrorMsg(error.message)
+    } else {
+      setInfoMsg('Password reset link sent! Check your email inbox.')
+    }
+    setLoading(false)
+  }
+
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col items-center justify-center p-4">
       <div className="w-full max-w-md bg-slate-900 border border-slate-800 rounded-xl p-8 shadow-2xl">
@@ -44,6 +68,12 @@ export default function LoginPage() {
         {errorMsg && (
           <div className="bg-red-950/50 border border-red-800 text-red-200 text-sm p-3 rounded-lg mb-4">
             {errorMsg}
+          </div>
+        )}
+
+        {infoMsg && (
+          <div className="bg-emerald-950/50 border border-emerald-800 text-emerald-200 text-sm p-3 rounded-lg mb-4">
+            {infoMsg}
           </div>
         )}
 
@@ -63,9 +93,19 @@ export default function LoginPage() {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1">
-              Password
-            </label>
+            <div className="flex items-center justify-between mb-1">
+              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400">
+                Password
+              </label>
+              <button
+                type="button"
+                onClick={handleForgotPassword}
+                disabled={loading}
+                className="text-xs text-emerald-400 hover:underline font-medium"
+              >
+                Forgot password?
+              </button>
+            </div>
             <input
               type="password"
               value={password}
