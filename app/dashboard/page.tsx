@@ -1,4 +1,5 @@
 'use client'
+export const dynamic = 'force-dynamic'
 
 import { useEffect, useState, FormEvent, useMemo } from 'react'
 import { supabase } from '@/utils/supabase'
@@ -309,6 +310,16 @@ export default function DashboardPage() {
   const weeklyBars = useMemo(() => {
     const days = ['M', 'T', 'W', 'T', 'F', 'S', 'S']
     const counts = [0, 0, 0, 0, 0, 0, 0]
+
+    if (typeof window === 'undefined') {
+      return days.map((label, i) => ({
+        label,
+        count: 0,
+        heightPct: 16,
+        isToday: i === 0,
+      }))
+    }
+
     const now = new Date()
     const dayOfWeek = now.getDay()
     const mondayOffset = dayOfWeek === 0 ? -6 : 1 - dayOfWeek
