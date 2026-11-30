@@ -136,6 +136,44 @@ export default function DashboardPage() {
   const [mood, setMood] = useState<MoodOption>('ready')
   const [showCoachChat, setShowCoachChat] = useState<boolean>(false)
 
+  const [coachInput, setCoachInput] = useState<string>('')
+  const [coachReply, setCoachReply] = useState<string>('')
+  const [coachLoading, setCoachLoading] = useState<boolean>(false)
+
+  const handleAskCoach = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    if (!coachInput.trim() || coachLoading) return
+
+    setCoachLoading(true)
+    setCoachReply('')
+
+    try {
+      const res = await fetch('/api/coach', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: coachInput.trim(),
+          mood,
+          level: profile?.level ?? 1,
+          xp: profile?.xp ?? 0,
+          recentWorkouts: workouts.slice(0, 5),
+        }),
+      })
+
+      const data = await res.json()
+      if (!res.ok) {
+        setCoachReply(data.error || 'Coach is offline right now. Try again shortly.')
+      } else {
+        setCoachReply(data.reply)
+        setCoachInput('')
+      }
+    } catch {
+      setCoachReply('Network error reaching AI Coach.')
+    } finally {
+      setCoachLoading(false)
+    }
+  }
+
   const [workoutType, setWorkoutType] = useState<string>('gym')
   const [statsSummary, setStatsSummary] = useState<string>('')
   const [isPr, setIsPr] = useState<boolean>(false)
@@ -539,8 +577,29 @@ export default function DashboardPage() {
                 Today&apos;s quest: <span className="font-semibold text-emerald-300">{MOOD_ADVICE[mood].quest}</span>
               </p>
               {showCoachChat && (
-                <div className="mt-4 rounded-lg border border-slate-700 bg-slate-950/70 p-4 text-sm text-slate-300">
-                  Your coach recommends: {MOOD_ADVICE[mood].tip}
+                <div className="mt-3 pt-3 border-t border-slate-800 space-y-2.5">
+                  <form onSubmit={handleAskCoach} className="flex gap-2">
+                    <input
+                      type="text"
+                      value={coachInput}
+                      onChange={(e) => setCoachInput(e.target.value)}
+                      placeholder="Ask about sets, pacing, or recovery..."
+                      className="flex-1 px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
+                    />
+                    <button
+                      type="submit"
+                      disabled={coachLoading}
+                      className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-slate-950 font-bold text-xs rounded-xl transition-colors cursor-pointer"
+                    >
+                      {coachLoading ? '...' : 'Ask'}
+                    </button>
+                  </form>
+
+                  {coachReply && (
+                    <div className="p-3 rounded-xl bg-slate-950 border border-emerald-800/50 text-xs text-slate-200 leading-relaxed">
+                      {coachReply}
+                    </div>
+                  )}
                 </div>
               )}
             </section>
