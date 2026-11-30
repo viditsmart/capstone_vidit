@@ -46,7 +46,7 @@ Guidelines:
 - Never diagnose injuries or give medical advice; suggest consulting a healthcare professional for sharp pain.`
 
     const response = await ai.models.generateContent({
-      model: 'gemini-2.5-flash',
+      model: 'gemini-3.8-flash',
       contents: message,
       config: {
         systemInstruction,
