@@ -1,8 +1,25 @@
 'use client'
 
-import { useEffect, useState, FormEvent } from 'react'
+import { useEffect, useState, FormEvent, useMemo } from 'react'
 import { supabase } from '@/utils/supabase'
 import { useRouter } from 'next/navigation'
+import {
+  Zap,
+  Home,
+  Dumbbell,
+  Gift,
+  User,
+  Flame,
+  Plus,
+  Sparkles,
+  ChevronRight,
+  LogOut,
+  X,
+  Trophy,
+  BatteryLow,
+  Moon,
+  Rocket,
+} from 'lucide-react'
 
 interface Profile {
   id: string
@@ -44,8 +61,8 @@ const LOOT_TABLE: Record<
     { item_name: 'Grip Strengthener', item_type: 'Accessory' },
   ],
   Epic: [
+    { item_name: 'Iron Will', item_type: 'Epic title' },
     { item_name: 'Carbon Fiber Dip Belt', item_type: 'Gear' },
-    { item_name: 'Titanium Olympic Collars', item_type: 'Accessory' },
     { item_name: 'Aero Road Cycling Helmet', item_type: 'Gear' },
   ],
   Legendary: [
@@ -78,11 +95,32 @@ function rollLoot(isPr: boolean): {
   return { ...picked, rarity }
 }
 
-const RARITY_STYLES: Record<LootItem['rarity'], string> = {
-  Common: 'border-slate-700 text-slate-300 bg-slate-900',
-  Rare: 'border-sky-600/60 text-sky-300 bg-sky-950/30',
-  Epic: 'border-purple-500/60 text-purple-300 bg-purple-950/30',
-  Legendary: 'border-amber-500/70 text-amber-300 bg-amber-950/30',
+const RARITY_BADGE: Record<LootItem['rarity'], string> = {
+  Common: 'text-slate-300 bg-slate-800/80 border-slate-700',
+  Rare: 'text-sky-300 bg-sky-950/40 border-sky-700/60',
+  Epic: 'text-emerald-300 bg-emerald-950/40 border-emerald-700/60',
+  Legendary: 'text-amber-300 bg-amber-950/40 border-amber-600/60',
+}
+
+type NavTab = 'dashboard' | 'workouts' | 'loot' | 'profile'
+type MoodOption = 'drained' | 'tired' | 'ready'
+
+const MOOD_ADVICE: Record<MoodOption, { title: string; tip: string; quest: string }> = {
+  drained: {
+    title: 'Active Recovery Mode',
+    tip: 'Drop working weights by 15% or go for a light outdoor bike ride to keep consistency without burning out.',
+    quest: 'Recovery Spin & Mobility',
+  },
+  tired: {
+    title: 'Controlled Volume Mode',
+    tip: 'Keep compound lifts controlled at moderate effort and trim extra accessory sets.',
+    quest: 'Upper Hypertrophy: Controlled',
+  },
+  ready: {
+    title: 'Peak Power Mode',
+    tip: 'Energy is high—push for a strong top set or PR today to unlock boosted rare loot odds!',
+    quest: 'Push Day: Power',
+  },
 }
 
 export default function DashboardPage() {
@@ -93,20 +131,36 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState<boolean>(true)
   const [submitting, setSubmitting] = useState<boolean>(false)
 
+  const [activeTab, setActiveTab] = useState<NavTab>('dashboard')
+  const [isLogModalOpen, setIsLogModalOpen] = useState<boolean>(false)
+  const [mood, setMood] = useState<MoodOption>('ready')
+  const [showCoachChat, setShowCoachChat] = useState<boolean>(false)
+
   const [workoutType, setWorkoutType] = useState<string>('gym')
   const [statsSummary, setStatsSummary] = useState<string>('')
   const [isPr, setIsPr] = useState<boolean>(false)
-
   const [logStatus, setLogStatus] = useState<string>('')
-  const [latestDrop, setLatestDrop] = useState<{
+
+  const [unclaimedDrop, setUnclaimedDrop] = useState<{
     item_name: string
     item_type: string
     rarity: LootItem['rarity']
   } | null>(null)
+  const [revealedDrop, setRevealedDrop] = useState<{
+    item_name: string
+    item_type: string
+    rarity: LootItem['rarity']
+  } | null>(null)
+
   const router = useRouter()
 
-  const loadPlayerData = async (userId: string, email?: string) => {
-    // 1. Fetch or create profile row
+  const loadPlayerData = async (activeUser: any) => {
+    const userId = activeUser.id
+    const defaultUsername =
+      activeUser.user_metadata?.full_name ||
+      activeUser.user_metadata?.name ||
+      (activeUser.email ? activeUser.email.split('@')[0] : 'Player')
+
     let { data: profileData } = await supabase
       .from('profiles')
       .select('id, username, level, xp')
@@ -116,30 +170,21 @@ export default function DashboardPage() {
     if (!profileData) {
       const { data: newProfile } = await supabase
         .from('profiles')
-        .insert([
-          {
-            id: userId,
-            username: email ? email.split('@')[0] : 'Player',
-            level: 1,
-            xp: 0,
-          },
-        ])
+        .insert([{ id: userId, username: defaultUsername, level: 1, xp: 0 }])
         .select('id, username, level, xp')
         .single()
       profileData = newProfile
     }
     if (profileData) setProfile(profileData)
 
-    // 2. Fetch recent workouts
     const { data: workoutData } = await supabase
       .from('workouts')
       .select('*')
       .eq('user_id', userId)
       .order('created_at', { ascending: false })
-      .limit(10)
+      .limit(30)
     if (workoutData) setWorkouts(workoutData)
 
-    // 3. Fetch unlocked inventory
     const { data: inventoryData } = await supabase
       .from('inventory')
       .select('*')
@@ -148,19 +193,45 @@ export default function DashboardPage() {
   }
 
   useEffect(() => {
-    async function checkUser() {
+    let mounted = true
+
+    async function initSession() {
+      const { data: { session } } = await supabase.auth.getSession()
+      if (session?.user && mounted) {
+        setUser(session.user)
+        await loadPlayerData(session.user)
+        setLoading(false)
+        return
+      }
+
       const { data: { user: activeUser }, error } = await supabase.auth.getUser()
+      if (!mounted) return
 
       if (error || !activeUser) {
         router.push('/login')
       } else {
         setUser(activeUser)
-        await loadPlayerData(activeUser.id, activeUser.email)
+        await loadPlayerData(activeUser)
       }
       setLoading(false)
     }
 
-    checkUser()
+    initSession()
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange(
+      async (_event, session) => {
+        if (session?.user && mounted) {
+          setUser(session.user)
+          await loadPlayerData(session.user)
+          setLoading(false)
+        }
+      }
+    )
+
+    return () => {
+      mounted = false
+      subscription.unsubscribe()
+    }
   }, [router])
 
   const handleLogWorkout = async (e: FormEvent<HTMLFormElement>) => {
@@ -168,13 +239,12 @@ export default function DashboardPage() {
     if (!user || !profile) return
 
     setSubmitting(true)
-    setLogStatus('Saving workout & rolling for loot...')
-    setLatestDrop(null)
+    setLogStatus('Saving session & rolling loot...')
 
-    const formattedSummary = isPr ? `[PR] ${statsSummary.trim()}` : statsSummary.trim()
+    const formattedSummary = isPr
+      ? `[PR] ${statsSummary.trim()}`
+      : statsSummary.trim()
     const xpEarned = isPr ? 100 : 50
-
-    // 1. Insert workout row
     const { data: insertedWorkout, error: workoutError } = await supabase
       .from('workouts')
       .insert([
@@ -188,33 +258,25 @@ export default function DashboardPage() {
       .single()
 
     if (workoutError) {
-      setLogStatus(`Error logging workout: ${workoutError.message}`)
+      setLogStatus(`Error: ${workoutError.message}`)
       setSubmitting(false)
       return
     }
 
-    // 2. Update profile XP & Level (100 XP per level)
     const newXp = (profile.xp || 0) + xpEarned
     const newLevel = Math.floor(newXp / 100) + 1
 
-    const { data: updatedProfile, error: profileError } = await supabase
+    const { data: updatedProfile } = await supabase
       .from('profiles')
       .update({ xp: newXp, level: newLevel })
       .eq('id', user.id)
       .select('id, username, level, xp')
       .single()
 
-    if (profileError) {
-      setLogStatus(`Workout saved, but profile update failed: ${profileError.message}`)
-      setSubmitting(false)
-      return
-    }
-
     if (updatedProfile) setProfile(updatedProfile)
 
-    // 3. Roll & save loot drop into inventory
     const drop = rollLoot(isPr)
-    const { data: savedLoot, error: lootError } = await supabase
+    const { data: savedLoot } = await supabase
       .from('inventory')
       .insert([
         {
@@ -227,24 +289,16 @@ export default function DashboardPage() {
       .select()
       .single()
 
-    if (lootError) {
-      setLogStatus(`Workout saved (+${xpEarned} XP), but loot save failed: ${lootError.message}`)
-      setSubmitting(false)
-      return
-    }
-
     if (insertedWorkout) setWorkouts((prev) => [insertedWorkout, ...prev])
     if (savedLoot) setInventory((prev) => [savedLoot, ...prev])
 
-    setLatestDrop(drop)
-    setLogStatus(
-      isPr
-        ? `NEW PERSONAL RECORD! +${xpEarned} XP Earned & Bonus PR Loot Rolled!`
-        : `Workout logged! +${xpEarned} XP Earned!`
-    )
+    setRevealedDrop(null)
+    setUnclaimedDrop(drop)
     setStatsSummary('')
     setIsPr(false)
+    setLogStatus('')
     setSubmitting(false)
+    setIsLogModalOpen(false)
   }
 
   const handleLogout = async () => {
@@ -252,163 +306,467 @@ export default function DashboardPage() {
     router.push('/')
   }
 
+  const weeklyBars = useMemo(() => {
+    const days = ['M', 'T', 'W', 'T', 'F', 'S', 'S']
+    const counts = [0, 0, 0, 0, 0, 0, 0]
+    const now = new Date()
+    const dayOfWeek = now.getDay()
+    const mondayOffset = dayOfWeek === 0 ? -6 : 1 - dayOfWeek
+    const startOfWeek = new Date(now)
+    startOfWeek.setDate(now.getDate() + mondayOffset)
+    startOfWeek.setHours(0, 0, 0, 0)
+
+    workouts.forEach((w) => {
+      const d = new Date(w.created_at)
+      if (d >= startOfWeek) {
+        const idx = d.getDay() === 0 ? 6 : d.getDay() - 1
+        counts[idx] += 1
+      }
+    })
+
+    const todayIdx = dayOfWeek === 0 ? 6 : dayOfWeek - 1
+    const maxCount = Math.max(...counts, 1)
+
+    return days.map((label, i) => ({
+      label,
+      count: counts[i],
+      heightPct: counts[i] > 0 ? Math.max(30, Math.round((counts[i] / maxCount) * 100)) : 16,
+      isToday: i === todayIdx,
+    }))
+  }, [workouts])
+
+  const weeklyWorkoutCount = weeklyBars.reduce((acc, b) => acc + b.count, 0)
+
   if (loading) {
     return (
       <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center">
-        <p className="text-emerald-400 animate-pulse">Loading player profile...</p>
+        <div className="flex items-center gap-3 text-emerald-400 font-semibold">
+          <Zap className="w-5 h-5 animate-pulse" />
+          <span>Loading player profile...</span>
+        </div>
       </div>
     )
   }
 
   const currentLevelXp = (profile?.xp ?? 0) % 100
+  const xpToNextLevel = 100 - currentLevelXp
+  const displayName = profile?.username || 'Player'
+  const initials = displayName
+    .split(' ')
+    .map((n) => n[0])
+    .join('')
+    .toUpperCase()
+    .slice(0, 2)
+
+  const todayFormatted = new Date()
+    .toLocaleDateString('en-US', {
+      weekday: 'long',
+      month: 'short',
+      day: 'numeric',
+    })
+    .toUpperCase()
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 p-6 md:p-12">
-      <div className="max-w-4xl mx-auto space-y-8">
-        {/* Header / Player Stats Banner */}
-        <div className="flex flex-col md:flex-row justify-between items-start md:items-center bg-slate-900 border border-slate-800 rounded-xl p-6 shadow-xl gap-4">
-          <div>
-            <h1 className="text-2xl font-bold text-emerald-400">Player Dashboard</h1>
-            <p className="text-sm text-slate-400 font-mono mt-1">{user?.email}</p>
+    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col lg:flex-row">
+      {/* LEFT SIDEBAR */}
+      <aside className="w-full lg:w-64 bg-slate-900/90 border-b lg:border-b-0 lg:border-r border-slate-800 flex flex-col justify-between p-5 shrink-0">
+        <div>
+          <div className="flex items-center gap-2.5 mb-8 px-1">
+            <div className="w-8 h-8 rounded-lg bg-emerald-950 border border-emerald-700/60 flex items-center justify-center text-emerald-400">
+              <Zap className="w-4 h-4" />
+            </div>
+            <span className="font-black tracking-wider text-base text-slate-100">
+              LOOT<span className="text-emerald-400">DROP</span>
+            </span>
           </div>
 
-          <div className="flex items-center gap-6 bg-slate-950 px-4 py-3 rounded-lg border border-slate-800 w-full md:w-auto justify-between">
-            <div>
-              <p className="text-xs text-slate-400 uppercase tracking-wider">Level</p>
-              <p className="text-lg font-extrabold text-emerald-400">{profile?.level ?? 1}</p>
+          <nav className="flex lg:flex-col gap-1.5 overflow-x-auto pb-2 lg:pb-0">
+            {([
+              { id: 'dashboard', label: 'Dashboard', icon: Home },
+              { id: 'workouts', label: 'Workouts', icon: Dumbbell },
+              { id: 'loot', label: 'Loot', icon: Gift },
+              { id: 'profile', label: 'Profile', icon: User },
+            ] as const).map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setActiveTab(id)}
+                className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all whitespace-nowrap cursor-pointer ${
+                  activeTab === id
+                    ? 'bg-slate-950 text-emerald-400 border border-slate-800'
+                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-950/50'
+                }`}
+              >
+                <Icon className="w-4 h-4" />
+                <span>{label}</span>
+              </button>
+            ))}
+          </nav>
+        </div>
+
+        <div className="hidden lg:block">
+          <div className="flex items-center gap-3 border-t border-slate-800 pt-4">
+            <div className="w-9 h-9 rounded-full bg-emerald-950 border border-emerald-800 text-emerald-300 flex items-center justify-center text-sm font-bold">
+              {initials}
             </div>
-            <div className="border-r border-slate-800 h-8"></div>
-            <div>
-              <p className="text-xs text-slate-400 uppercase tracking-wider">XP</p>
-              <p className="text-lg font-extrabold text-amber-400">{currentLevelXp} / 100</p>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-semibold">{displayName}</p>
+              <p className="text-xs text-slate-500">Level {profile?.level ?? 1}</p>
             </div>
             <button
+              type="button"
               onClick={handleLogout}
-              className="ml-4 bg-red-950/50 hover:bg-red-900 text-red-200 text-xs px-3 py-1.5 rounded border border-red-800 transition-colors"
+              aria-label="Log out"
+              className="text-slate-400 hover:text-red-300 transition-colors"
             >
-              Log Out
+              <LogOut className="w-4 h-4" />
             </button>
           </div>
         </div>
+      </aside>
 
-        {/* Loot Drop Reveal Banner */}
-        {latestDrop && (
-          <div className={`border rounded-xl p-5 shadow-lg ${RARITY_STYLES[latestDrop.rarity]}`}>
-            <p className="text-xs font-bold uppercase tracking-widest opacity-80">
-              Loot Drop Unlocked — {latestDrop.rarity} ({latestDrop.item_type})
+      <main className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
+        <header className="mb-7 flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <p className="text-xs font-semibold tracking-widest text-slate-500">{todayFormatted}</p>
+            <h1 className="mt-1 text-2xl font-bold text-slate-100">
+              Welcome back, <span className="text-emerald-400">{displayName}</span>
+            </h1>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setLogStatus('')
+              setIsLogModalOpen(true)
+            }}
+            className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-bold text-slate-950 transition-colors hover:bg-emerald-500"
+          >
+            <Plus className="h-4 w-4" />
+            Log workout
+          </button>
+        </header>
+
+        <section className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="rounded-xl border border-slate-800 bg-slate-900 p-5">
+            <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">Level</p>
+            <p className="mt-2 flex items-center gap-2 text-2xl font-bold">
+              <Zap className="h-5 w-5 text-emerald-400" />
+              {profile?.level ?? 1}
             </p>
-            <p className="text-xl font-extrabold mt-1">{latestDrop.item_name}</p>
+          </div>
+          <div className="rounded-xl border border-slate-800 bg-slate-900 p-5">
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">Experience</p>
+              <span className="text-xs text-amber-300">{xpToNextLevel} XP to level up</span>
+            </div>
+            <p className="mt-2 text-2xl font-bold text-amber-300">{profile?.xp ?? 0} XP</p>
+            <div className="mt-3 h-2 overflow-hidden rounded-full bg-slate-800">
+              <div
+                className="h-full rounded-full bg-amber-400 transition-all"
+                style={{ width: `${currentLevelXp}%` }}
+              />
+            </div>
+          </div>
+          <div className="rounded-xl border border-slate-800 bg-slate-900 p-5">
+            <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">This week</p>
+            <p className="mt-2 flex items-center gap-2 text-2xl font-bold">
+              <Flame className="h-5 w-5 text-orange-400" />
+              {weeklyWorkoutCount} <span className="text-sm font-medium text-slate-400">sessions</span>
+            </p>
+          </div>
+          <div className="rounded-xl border border-slate-800 bg-slate-900 p-5">
+            <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">Loot collected</p>
+            <p className="mt-2 flex items-center gap-2 text-2xl font-bold">
+              <Gift className="h-5 w-5 text-purple-300" />
+              {inventory.length} <span className="text-sm font-medium text-slate-400">items</span>
+            </p>
+          </div>
+        </section>
+
+        {activeTab === 'dashboard' && (
+          <div className="space-y-6">
+            <section className="rounded-xl border border-emerald-900/70 bg-gradient-to-br from-emerald-950/60 to-slate-900 p-5 sm:p-6">
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div>
+                  <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-emerald-300">
+                    <Sparkles className="h-4 w-4" />
+                    Daily training guide
+                  </p>
+                  <h2 className="mt-2 text-xl font-bold">{MOOD_ADVICE[mood].title}</h2>
+                  <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-300">{MOOD_ADVICE[mood].tip}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowCoachChat((shown) => !shown)}
+                  className="inline-flex items-center gap-2 rounded-lg border border-emerald-800 px-3 py-2 text-sm text-emerald-300 hover:bg-emerald-950/60"
+                >
+                  Ask coach <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="mt-5 flex flex-wrap items-center gap-2">
+                <span className="mr-1 text-xs text-slate-400">How are you feeling?</span>
+                {([
+                  { id: 'drained', label: 'Drained', icon: BatteryLow },
+                  { id: 'tired', label: 'Tired', icon: Moon },
+                  { id: 'ready', label: 'Ready', icon: Rocket },
+                ] as const).map(({ id, label, icon: Icon }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setMood(id)}
+                    className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors ${
+                      mood === id
+                        ? 'border-emerald-600 bg-emerald-950 text-emerald-200'
+                        : 'border-slate-700 bg-slate-950/50 text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4" />
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <p className="mt-4 text-sm text-slate-300">
+                Today&apos;s quest: <span className="font-semibold text-emerald-300">{MOOD_ADVICE[mood].quest}</span>
+              </p>
+              {showCoachChat && (
+                <div className="mt-4 rounded-lg border border-slate-700 bg-slate-950/70 p-4 text-sm text-slate-300">
+                  Your coach recommends: {MOOD_ADVICE[mood].tip}
+                </div>
+              )}
+            </section>
+
+            <section className="grid gap-6 xl:grid-cols-2">
+              <div className="rounded-xl border border-slate-800 bg-slate-900 p-5">
+                <div className="mb-4 flex items-center justify-between">
+                  <h2 className="text-lg font-bold">Recent workouts</h2>
+                  <button type="button" onClick={() => setActiveTab('workouts')} className="text-sm text-emerald-400 hover:underline">
+                    View all
+                  </button>
+                </div>
+                {workouts.length === 0 ? (
+                  <p className="text-sm text-slate-500">No workouts yet. Log your first session to get started.</p>
+                ) : (
+                  <ul className="space-y-3">
+                    {workouts.slice(0, 5).map((workout) => (
+                      <li key={workout.id} className="rounded-lg border border-slate-800 bg-slate-950 p-3">
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="rounded bg-emerald-950 px-2 py-1 text-[10px] font-bold uppercase text-emerald-300">
+                            {workout.workout_type}
+                          </span>
+                          <span className="text-xs text-slate-500">
+                            {new Date(workout.created_at).toLocaleDateString()}
+                          </span>
+                        </div>
+                        <p className="mt-2 text-sm text-slate-200">{workout.stats_summary}</p>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+              <div className="rounded-xl border border-slate-800 bg-slate-900 p-5">
+                <div className="mb-4 flex items-center justify-between">
+                  <h2 className="text-lg font-bold">Latest loot</h2>
+                  <button type="button" onClick={() => setActiveTab('loot')} className="text-sm text-emerald-400 hover:underline">
+                    View all
+                  </button>
+                </div>
+                {inventory.length === 0 ? (
+                  <p className="text-sm text-slate-500">Complete a workout to unlock your first item drop.</p>
+                ) : (
+                  <ul className="space-y-3">
+                    {inventory.slice(0, 4).map((item) => (
+                      <li key={item.id} className={`rounded-lg border p-3 ${RARITY_BADGE[item.rarity]}`}>
+                        <p className="text-[10px] font-bold uppercase tracking-wider">
+                          {item.rarity} · {item.item_type}
+                        </p>
+                        <p className="mt-1 text-sm font-semibold">{item.item_name}</p>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </section>
           </div>
         )}
 
-        {/* Workout Logger Form */}
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-6 shadow-xl">
-          <h2 className="text-lg font-bold mb-4 text-slate-200">Log Today&apos;s Training</h2>
-
-          {logStatus && (
-            <div className="bg-emerald-950/40 border border-emerald-800 text-emerald-200 text-sm p-3 rounded-lg mb-4">
-              {logStatus}
+        {activeTab === 'workouts' && (
+          <section className="rounded-xl border border-slate-800 bg-slate-900 p-5">
+            <div className="mb-5 flex items-center justify-between gap-4">
+              <h2 className="text-xl font-bold">Workout history</h2>
+              <span className="text-sm text-slate-500">{workouts.length} sessions</span>
             </div>
-          )}
-
-          <form onSubmit={handleLogWorkout} className="space-y-4">
-            <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1">
-                Workout Type
-              </label>
-              <select
-                value={workoutType}
-                onChange={(e) => setWorkoutType(e.target.value)}
-                className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg focus:outline-none focus:border-emerald-500 text-slate-100"
-              >
-                <option value="gym">Gym / Strength Training</option>
-                <option value="bike">Outdoor Bicycling</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1">
-                Workout Details / Stats
-              </label>
-              <input
-                type="text"
-                value={statsSummary}
-                onChange={(e) => setStatsSummary(e.target.value)}
-                required
-                placeholder="e.g., Squats: 225lbs x 5 reps, 3 sets"
-                className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg focus:outline-none focus:border-emerald-500 text-slate-100"
-              />
-            </div>
-
-            <label className="flex items-center gap-2.5 text-sm text-slate-300 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={isPr}
-                onChange={(e) => setIsPr(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-700 bg-slate-950 text-emerald-500 focus:ring-emerald-500"
-              />
-              <span>Personal Record (PR) achieved (+100 XP &amp; boosted rare drop odds)</span>
-            </label>
-
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-slate-950 font-bold py-2.5 rounded-lg transition-colors"
-            >
-              {submitting ? 'Rolling Loot...' : 'Submit Workout & Claim Loot'}
-            </button>
-          </form>
-        </div>
-
-        {/* Bottom Grid: Recent Workouts & Loot Inventory */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {/* Recent Workouts */}
-          <div className="bg-slate-900 border border-slate-800 rounded-xl p-6 shadow-xl">
-            <h2 className="text-lg font-bold mb-4 text-slate-200">Recent Workouts</h2>
             {workouts.length === 0 ? (
-              <p className="text-sm text-slate-500">No workouts logged yet. Log your first session above!</p>
+              <p className="text-sm text-slate-500">No workouts logged yet.</p>
             ) : (
               <ul className="space-y-3">
-                {workouts.map((w) => (
-                  <li
-                    key={w.id}
-                    className="bg-slate-950 border border-slate-800 rounded-lg p-3"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800/60">
-                        {w.workout_type}
+                {workouts.map((workout) => (
+                  <li key={workout.id} className="rounded-lg border border-slate-800 bg-slate-950 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="rounded bg-emerald-950 px-2 py-1 text-[10px] font-bold uppercase text-emerald-300">
+                        {workout.workout_type}
                       </span>
                       <span className="text-xs text-slate-500">
-                        {new Date(w.created_at).toLocaleDateString()}
+                        {new Date(workout.created_at).toLocaleString()}
                       </span>
                     </div>
-                    <p className="text-sm font-medium text-slate-100 mt-1.5">{w.stats_summary}</p>
+                    <p className="mt-2 text-sm">{workout.stats_summary}</p>
                   </li>
                 ))}
               </ul>
             )}
-          </div>
+          </section>
+        )}
 
-          {/* Loot Inventory */}
-          <div className="bg-slate-900 border border-slate-800 rounded-xl p-6 shadow-xl">
-            <h2 className="text-lg font-bold mb-4 text-slate-200">Loot Inventory ({inventory.length})</h2>
+        {activeTab === 'loot' && (
+          <section className="rounded-xl border border-slate-800 bg-slate-900 p-5">
+            <h2 className="mb-5 text-xl font-bold">Loot inventory ({inventory.length})</h2>
             {inventory.length === 0 ? (
               <p className="text-sm text-slate-500">Complete a workout to unlock your first item drop.</p>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                 {inventory.map((item) => (
-                  <div key={item.id} className={`border rounded-lg p-3 ${RARITY_STYLES[item.rarity]}`}>
-                    <p className="text-[10px] font-bold uppercase tracking-wider opacity-80">
-                      {item.rarity} • {item.item_type}
+                  <article key={item.id} className={`rounded-lg border p-4 ${RARITY_BADGE[item.rarity]}`}>
+                    <p className="text-[10px] font-bold uppercase tracking-wider">
+                      {item.rarity} · {item.item_type}
                     </p>
-                    <p className="text-sm font-semibold mt-0.5">{item.item_name}</p>
-                  </div>
+                    <p className="mt-2 font-semibold">{item.item_name}</p>
+                  </article>
                 ))}
               </div>
             )}
-          </div>
+          </section>
+        )}
+
+        {activeTab === 'profile' && (
+          <section className="max-w-xl rounded-xl border border-slate-800 bg-slate-900 p-6">
+            <div className="flex items-center gap-4">
+              <div className="flex h-14 w-14 items-center justify-center rounded-full border border-emerald-800 bg-emerald-950 text-lg font-bold text-emerald-300">
+                {initials}
+              </div>
+              <div>
+                <h2 className="text-xl font-bold">{displayName}</h2>
+                <p className="text-sm text-slate-400">Level {profile?.level ?? 1} · {profile?.xp ?? 0} XP</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="mt-6 inline-flex items-center gap-2 rounded-lg border border-red-900 px-4 py-2 text-sm text-red-300 hover:bg-red-950/50"
+            >
+              <LogOut className="h-4 w-4" />
+              Log out
+            </button>
+          </section>
+        )}
+      </main>
+
+      {isLogModalOpen && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center overflow-y-auto bg-black/70 p-4">
+          <section className="w-full max-w-lg rounded-xl border border-slate-700 bg-slate-900 p-6 shadow-2xl">
+            <div className="mb-5 flex items-center justify-between">
+              <h2 className="text-xl font-bold">Log a workout</h2>
+              <button
+                type="button"
+                onClick={() => setIsLogModalOpen(false)}
+                aria-label="Close workout form"
+                className="text-slate-400 hover:text-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            {logStatus && (
+              <p role="status" className="mb-4 rounded-lg border border-red-800 bg-red-950/50 p-3 text-sm text-red-200">
+                {logStatus}
+              </p>
+            )}
+            <form onSubmit={handleLogWorkout} className="space-y-4">
+              <div>
+                <label htmlFor="workout-type" className="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-400">
+                  Workout type
+                </label>
+                <select
+                  id="workout-type"
+                  value={workoutType}
+                  onChange={(event) => setWorkoutType(event.target.value)}
+                  className="w-full rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 text-slate-100 focus:border-emerald-500 focus:outline-none"
+                >
+                  <option value="gym">Gym / Strength Training</option>
+                  <option value="bike">Outdoor Bicycling</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="workout-summary" className="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-400">
+                  Workout details / stats
+                </label>
+                <input
+                  id="workout-summary"
+                  type="text"
+                  value={statsSummary}
+                  onChange={(event) => setStatsSummary(event.target.value)}
+                  required
+                  placeholder="e.g., Squats: 225 lbs x 5 reps, 3 sets"
+                  className="w-full rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 text-slate-100 focus:border-emerald-500 focus:outline-none"
+                />
+              </div>
+              <label className="flex cursor-pointer items-start gap-2.5 text-sm text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={isPr}
+                  onChange={(event) => setIsPr(event.target.checked)}
+                  className="mt-0.5 h-4 w-4 accent-emerald-500"
+                />
+                <span>Personal record (+100 XP and boosted rare drop odds)</span>
+              </label>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="w-full rounded-lg bg-emerald-600 py-2.5 font-bold text-slate-950 transition-colors hover:bg-emerald-500 disabled:opacity-50"
+              >
+                {submitting ? 'Saving workout...' : 'Save workout'}
+              </button>
+            </form>
+          </section>
         </div>
-      </div>
+      )}
+
+      {(unclaimedDrop || revealedDrop) && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+          <section className="w-full max-w-sm rounded-xl border border-amber-700/60 bg-slate-900 p-6 text-center shadow-2xl">
+            {unclaimedDrop ? (
+              <>
+                <Trophy className="mx-auto h-10 w-10 text-amber-300" />
+                <p className="mt-3 text-xs font-bold uppercase tracking-widest text-amber-300">Loot drop unlocked</p>
+                <p className="mt-2 text-slate-300">Your workout earned a new reward.</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRevealedDrop(unclaimedDrop)
+                    setUnclaimedDrop(null)
+                  }}
+                  className="mt-5 rounded-lg bg-amber-400 px-5 py-2.5 font-bold text-slate-950 hover:bg-amber-300"
+                >
+                  Reveal loot
+                </button>
+              </>
+            ) : revealedDrop ? (
+              <>
+                <Sparkles className="mx-auto h-10 w-10 text-amber-300" />
+                <p className="mt-3 text-xs font-bold uppercase tracking-widest text-amber-300">
+                  {revealedDrop.rarity} · {revealedDrop.item_type}
+                </p>
+                <p className="mt-2 text-xl font-bold">{revealedDrop.item_name}</p>
+                <button
+                  type="button"
+                  onClick={() => setRevealedDrop(null)}
+                  className="mt-5 rounded-lg bg-emerald-600 px-5 py-2.5 font-bold text-slate-950 hover:bg-emerald-500"
+                >
+                  Awesome
+                </button>
+              </>
+            ) : null}
+          </section>
+        </div>
+      )}
     </div>
   )
 }
