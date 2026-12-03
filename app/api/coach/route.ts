@@ -5,6 +5,13 @@ const ai = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,
 })
 
+const MODELS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite']
+
+async function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+
 export async function POST(req: NextRequest) {
   try {
     if (!process.env.GEMINI_API_KEY) {
@@ -27,7 +34,7 @@ export async function POST(req: NextRequest) {
     const workoutContext =
       Array.isArray(recentWorkouts) && recentWorkouts.length > 0
         ? recentWorkouts
-            .slice(0, 5)
+            .slice(0, 3)
             .map((w: { workout_type: string; stats_summary: string }) => `- [${w.workout_type}] ${w.stats_summary}`)
             .join('\n')
         : 'No workouts logged yet.'
@@ -45,19 +52,46 @@ Guidelines:
 - Reference Loot Drop mechanics (earning +50 XP per workout, +100 XP for PRs, unlocking gear drops) naturally when motivating them.
 - Never diagnose injuries or give medical advice; suggest consulting a healthcare professional for sharp pain.`
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-3.8-flash',
-      contents: message,
-      config: {
-        systemInstruction,
-        temperature: 0.7,
-        maxOutputTokens: 250,
-      },
-    })
+    let lastError: unknown = null
 
-    return NextResponse.json({
-      reply: response.text ?? 'Keep pushing—log your session to claim your next loot drop!',
-    })
+    for (const model of MODELS) {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const response = await ai.models.generateContent({
+            model,
+            contents: message,
+            config: {
+              systemInstruction,
+              temperature: 0.7,
+              maxOutputTokens: 150,
+              thinkingConfig: {
+                thinkingBudget: 0,
+              },
+            },
+          })
+
+          return NextResponse.json({
+            reply: response.text ?? 'Keep pushing—log your session to claim your next loot drop!',
+          })
+        } catch (err: unknown) {
+          lastError = err
+          const msg = err instanceof Error ? err.message : String(err)
+          // Retry or switch models only on transient 503 / 429 overload errors
+          if (msg.includes('503') || msg.includes('UNAVAILABLE') || msg.includes('429')) {
+            await sleep(800 * (attempt + 1))
+            continue
+          }
+          throw err
+        }
+      }
+    }
+
+    const fallbackMsg =
+      lastError instanceof Error && lastError.message.includes('503')
+        ? 'Coach servers are briefly busy—try asking again in a few seconds!'
+        : 'AI Coach is temporarily unavailable. Try again shortly.'
+
+    return NextResponse.json({ error: fallbackMsg }, { status: 503 })
   } catch (err: unknown) {
     const errorMessage =
       err instanceof Error ? err.message : 'Failed to reach AI Coach.'
