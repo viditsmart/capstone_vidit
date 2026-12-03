@@ -1,6 +1,8 @@
 'use client'
 
-import { useEffect, useState, FormEvent, useMemo } from 'react'
+export const dynamic = 'force-dynamic'
+
+import { useEffect, useState, FormEvent, useMemo, useRef } from 'react'
 import { supabase } from '@/utils/supabase'
 import { useRouter } from 'next/navigation'
 import {
@@ -19,6 +21,7 @@ import {
   BatteryLow,
   Moon,
   Rocket,
+  Send,
 } from 'lucide-react'
 
 interface Profile {
@@ -42,6 +45,11 @@ interface LootItem {
   item_name: string
   item_type: string
   rarity: 'Common' | 'Rare' | 'Epic' | 'Legendary'
+}
+
+interface CoachMessage {
+  role: 'user' | 'assistant'
+  content: string
 }
 
 const LOOT_TABLE: Record<
@@ -131,54 +139,25 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState<boolean>(true)
   const [submitting, setSubmitting] = useState<boolean>(false)
 
+  // Navigation & Modals
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard')
   const [isLogModalOpen, setIsLogModalOpen] = useState<boolean>(false)
+  const [isCoachModalOpen, setIsCoachModalOpen] = useState<boolean>(false)
   const [mood, setMood] = useState<MoodOption>('ready')
-  const [showCoachChat, setShowCoachChat] = useState<boolean>(false)
 
+  // AI Coach Chat State
   const [coachInput, setCoachInput] = useState<string>('')
-  const [coachReply, setCoachReply] = useState<string>('')
   const [coachLoading, setCoachLoading] = useState<boolean>(false)
+  const [coachMessages, setCoachMessages] = useState<CoachMessage[]>([])
+  const chatEndRef = useRef<HTMLDivElement | null>(null)
 
-  const handleAskCoach = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault()
-    if (!coachInput.trim() || coachLoading) return
-
-    setCoachLoading(true)
-    setCoachReply('')
-
-    try {
-      const res = await fetch('/api/coach', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          message: coachInput.trim(),
-          mood,
-          level: profile?.level ?? 1,
-          xp: profile?.xp ?? 0,
-          recentWorkouts: workouts.slice(0, 5),
-        }),
-      })
-
-      const data = await res.json()
-      if (!res.ok) {
-        setCoachReply(data.error || 'Coach is offline right now. Try again shortly.')
-      } else {
-        setCoachReply(data.reply)
-        setCoachInput('')
-      }
-    } catch {
-      setCoachReply('Network error reaching AI Coach.')
-    } finally {
-      setCoachLoading(false)
-    }
-  }
-
+  // Workout Logger State
   const [workoutType, setWorkoutType] = useState<string>('gym')
   const [statsSummary, setStatsSummary] = useState<string>('')
   const [isPr, setIsPr] = useState<boolean>(false)
   const [logStatus, setLogStatus] = useState<string>('')
 
+  // Loot Reveal State
   const [unclaimedDrop, setUnclaimedDrop] = useState<{
     item_name: string
     item_type: string
@@ -191,6 +170,10 @@ export default function DashboardPage() {
   } | null>(null)
 
   const router = useRouter()
+
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [coachMessages, isCoachModalOpen])
 
   const loadPlayerData = async (activeUser: any) => {
     const userId = activeUser.id
@@ -272,6 +255,77 @@ export default function DashboardPage() {
     }
   }, [router])
 
+  const handleSendCoachMessage = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    const promptText = coachInput.trim()
+    if (!promptText || coachLoading) return
+
+    setCoachInput('')
+    setCoachLoading(true)
+
+    setCoachMessages((prev) => [
+      ...prev,
+      { role: 'user', content: promptText },
+      { role: 'assistant', content: '' },
+    ])
+
+    try {
+      const res = await fetch('/api/coach', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: promptText,
+          mood,
+          level: profile?.level ?? 1,
+          xp: profile?.xp ?? 0,
+          recentWorkouts: workouts.slice(0, 3),
+        }),
+      })
+
+      if (!res.ok || !res.body) {
+        const errText = await res.text()
+        setCoachMessages((prev) => {
+          const updated = [...prev]
+          updated[updated.length - 1] = {
+            role: 'assistant',
+            content: errText || 'Coach is offline right now. Try again shortly.',
+          }
+          return updated
+        })
+        return
+      }
+
+      const reader = res.body.getReader()
+      const decoder = new TextDecoder()
+
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        const chunk = decoder.decode(value, { stream: true })
+        setCoachMessages((prev) => {
+          const updated = [...prev]
+          const lastIdx = updated.length - 1
+          updated[lastIdx] = {
+            role: 'assistant',
+            content: updated[lastIdx].content + chunk,
+          }
+          return updated
+        })
+      }
+    } catch {
+      setCoachMessages((prev) => {
+        const updated = [...prev]
+        updated[updated.length - 1] = {
+          role: 'assistant',
+          content: 'Network error reaching AI Coach.',
+        }
+        return updated
+      })
+    } finally {
+      setCoachLoading(false)
+    }
+  }
+
   const handleLogWorkout = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     if (!user || !profile) return
@@ -279,10 +333,9 @@ export default function DashboardPage() {
     setSubmitting(true)
     setLogStatus('Saving session & rolling loot...')
 
-    const formattedSummary = isPr
-      ? `[PR] ${statsSummary.trim()}`
-      : statsSummary.trim()
+    const formattedSummary = isPr ? `[PR] ${statsSummary.trim()}` : statsSummary.trim()
     const xpEarned = isPr ? 100 : 50
+
     const { data: insertedWorkout, error: workoutError } = await supabase
       .from('workouts')
       .insert([
@@ -360,13 +413,16 @@ export default function DashboardPage() {
     const now = new Date()
     const dayOfWeek = now.getDay()
     const mondayOffset = dayOfWeek === 0 ? -6 : 1 - dayOfWeek
-    const startOfWeek = new Date(now)
-    startOfWeek.setDate(now.getDate() + mondayOffset)
+    const startOfWeek = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate() + mondayOffset
+    )
     startOfWeek.setHours(0, 0, 0, 0)
 
     workouts.forEach((w) => {
       const d = new Date(w.created_at)
-      if (d >= startOfWeek) {
+      if (!Number.isNaN(d.getTime()) && d >= startOfWeek) {
         const idx = d.getDay() === 0 ? 6 : d.getDay() - 1
         counts[idx] += 1
       }
@@ -406,13 +462,16 @@ export default function DashboardPage() {
     .toUpperCase()
     .slice(0, 2)
 
-  const todayFormatted = new Date()
-    .toLocaleDateString('en-US', {
-      weekday: 'long',
-      month: 'short',
-      day: 'numeric',
-    })
-    .toUpperCase()
+  const todayFormatted =
+    typeof window !== 'undefined'
+      ? new Date()
+          .toLocaleDateString('en-US', {
+            weekday: 'long',
+            month: 'short',
+            day: 'numeric',
+          })
+          .toUpperCase()
+      : 'TODAY'
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col lg:flex-row">
@@ -429,43 +488,95 @@ export default function DashboardPage() {
           </div>
 
           <nav className="flex lg:flex-col gap-1.5 overflow-x-auto pb-2 lg:pb-0">
-            {([
-              { id: 'dashboard', label: 'Dashboard', icon: Home },
-              { id: 'workouts', label: 'Workouts', icon: Dumbbell },
-              { id: 'loot', label: 'Loot', icon: Gift },
-              { id: 'profile', label: 'Profile', icon: User },
-            ] as const).map(({ id, label, icon: Icon }) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setActiveTab(id)}
-                className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all whitespace-nowrap cursor-pointer ${
-                  activeTab === id
-                    ? 'bg-slate-950 text-emerald-400 border border-slate-800'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-950/50'
-                }`}
-              >
-                <Icon className="w-4 h-4" />
-                <span>{label}</span>
-              </button>
-            ))}
+            <button
+              onClick={() => setActiveTab('dashboard')}
+              className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all whitespace-nowrap cursor-pointer ${
+                activeTab === 'dashboard'
+                  ? 'bg-slate-950 text-emerald-400 border border-slate-800'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-950/50'
+              }`}
+            >
+              <Home className="w-4 h-4" />
+              <span>Dashboard</span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab('workouts')}
+              className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all whitespace-nowrap cursor-pointer ${
+                activeTab === 'workouts'
+                  ? 'bg-slate-950 text-emerald-400 border border-slate-800'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-950/50'
+              }`}
+            >
+              <Dumbbell className="w-4 h-4" />
+              <span>Workouts</span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab('loot')}
+              className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all whitespace-nowrap cursor-pointer ${
+                activeTab === 'loot'
+                  ? 'bg-slate-950 text-emerald-400 border border-slate-800'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-950/50'
+              }`}
+            >
+              <span className="flex items-center gap-3">
+                <Gift className="w-4 h-4" />
+                <span>Loot</span>
+              </span>
+              <span className="ml-3 text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-950 text-emerald-400 border border-emerald-800/70">
+                {inventory.length}
+              </span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab('profile')}
+              className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all whitespace-nowrap cursor-pointer ${
+                activeTab === 'profile'
+                  ? 'bg-slate-950 text-emerald-400 border border-slate-800'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-950/50'
+              }`}
+            >
+              <User className="w-4 h-4" />
+              <span>Profile</span>
+            </button>
           </nav>
         </div>
 
-        <div className="hidden lg:block">
-          <div className="flex items-center gap-3 border-t border-slate-800 pt-4">
-            <div className="w-9 h-9 rounded-full bg-emerald-950 border border-emerald-800 text-emerald-300 flex items-center justify-center text-sm font-bold">
-              {initials}
+        {/* Bottom Level Bar & Player Badge */}
+        <div className="hidden lg:block space-y-4 pt-6 border-t border-slate-800">
+          <div className="bg-slate-950 border border-slate-800 rounded-xl p-3.5">
+            <div className="flex items-center justify-between text-xs mb-2">
+              <span className="font-bold text-emerald-400 tracking-wider">
+                LEVEL {profile?.level ?? 1}
+              </span>
+              <span className="text-amber-400 font-mono">{currentLevelXp} / 100 XP</span>
             </div>
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-semibold">{displayName}</p>
-              <p className="text-xs text-slate-500">Level {profile?.level ?? 1}</p>
+            <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-emerald-500 rounded-full transition-all duration-500"
+                style={{ width: `${currentLevelXp}%` }}
+              />
+            </div>
+            <p className="text-[11px] text-slate-400 mt-2">{xpToNextLevel} XP to level up</p>
+          </div>
+
+          <div className="flex items-center justify-between px-1">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-9 h-9 rounded-full bg-emerald-950 border border-emerald-800/70 flex items-center justify-center text-xs font-bold text-emerald-400 shrink-0">
+                {initials}
+              </div>
+              <div className="truncate">
+                <p className="text-sm font-semibold text-slate-100 truncate">{displayName}</p>
+                <p className="text-[10px] font-bold tracking-wider uppercase text-slate-400">
+                  {inventory[0]?.item_name || 'ROOKIE LIFTER'}
+                </p>
+              </div>
             </div>
             <button
-              type="button"
               onClick={handleLogout}
-              aria-label="Log out"
-              className="text-slate-400 hover:text-red-300 transition-colors"
+              title="Log out"
+              className="p-2 text-slate-400 hover:text-red-300 rounded-lg hover:bg-slate-950 transition-colors cursor-pointer"
             >
               <LogOut className="w-4 h-4" />
             </button>
@@ -473,367 +584,619 @@ export default function DashboardPage() {
         </div>
       </aside>
 
-      <main className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
-        <header className="mb-7 flex flex-wrap items-center justify-between gap-4">
+      {/* MAIN CONTENT AREA */}
+      <main className="flex-1 p-6 md:p-8 lg:p-10 max-w-7xl mx-auto w-full space-y-6">
+        <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <p className="text-xs font-semibold tracking-widest text-slate-500">{todayFormatted}</p>
-            <h1 className="mt-1 text-2xl font-bold text-slate-100">
-              Welcome back, <span className="text-emerald-400">{displayName}</span>
+            <p className="text-[11px] font-semibold tracking-widest text-slate-400">
+              {todayFormatted}
+            </p>
+            <h1 className="text-2xl md:text-3xl font-extrabold text-slate-100 tracking-tight mt-0.5">
+              Ready to level up?
             </h1>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              setLogStatus('')
-              setIsLogModalOpen(true)
-            }}
-            className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-bold text-slate-950 transition-colors hover:bg-emerald-500"
-          >
-            <Plus className="h-4 w-4" />
-            Log workout
-          </button>
+
+          <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2 bg-slate-900 border border-slate-800 px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-200">
+              <Flame className="w-4 h-4 text-amber-400" />
+              <span>{Math.max(workouts.length, 1)} session streak</span>
+            </div>
+
+            <button
+              onClick={() => setIsLogModalOpen(true)}
+              className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold text-xs md:text-sm px-4 py-2.5 rounded-xl transition-colors cursor-pointer"
+            >
+              <Plus className="w-4 h-4 stroke-[2.5]" />
+              <span>Log workout</span>
+            </button>
+          </div>
         </header>
 
-        <section className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <div className="rounded-xl border border-slate-800 bg-slate-900 p-5">
-            <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">Level</p>
-            <p className="mt-2 flex items-center gap-2 text-2xl font-bold">
-              <Zap className="h-5 w-5 text-emerald-400" />
-              {profile?.level ?? 1}
-            </p>
-          </div>
-          <div className="rounded-xl border border-slate-800 bg-slate-900 p-5">
-            <div className="flex items-center justify-between">
-              <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">Experience</p>
-              <span className="text-xs text-amber-300">{xpToNextLevel} XP to level up</span>
-            </div>
-            <p className="mt-2 text-2xl font-bold text-amber-300">{profile?.xp ?? 0} XP</p>
-            <div className="mt-3 h-2 overflow-hidden rounded-full bg-slate-800">
-              <div
-                className="h-full rounded-full bg-amber-400 transition-all"
-                style={{ width: `${currentLevelXp}%` }}
-              />
-            </div>
-          </div>
-          <div className="rounded-xl border border-slate-800 bg-slate-900 p-5">
-            <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">This week</p>
-            <p className="mt-2 flex items-center gap-2 text-2xl font-bold">
-              <Flame className="h-5 w-5 text-orange-400" />
-              {weeklyWorkoutCount} <span className="text-sm font-medium text-slate-400">sessions</span>
-            </p>
-          </div>
-          <div className="rounded-xl border border-slate-800 bg-slate-900 p-5">
-            <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">Loot collected</p>
-            <p className="mt-2 flex items-center gap-2 text-2xl font-bold">
-              <Gift className="h-5 w-5 text-purple-300" />
-              {inventory.length} <span className="text-sm font-medium text-slate-400">items</span>
-            </p>
-          </div>
-        </section>
-
         {activeTab === 'dashboard' && (
-          <div className="space-y-6">
-            <section className="rounded-xl border border-emerald-900/70 bg-gradient-to-br from-emerald-950/60 to-slate-900 p-5 sm:p-6">
-              <div className="flex flex-wrap items-start justify-between gap-4">
-                <div>
-                  <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-emerald-300">
-                    <Sparkles className="h-4 w-4" />
-                    Daily training guide
+          <>
+            {/* ROW 1: HERO QUEST CARD + AI COACH CARD */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+              <div className="lg:col-span-2 relative overflow-hidden rounded-2xl border border-slate-800 bg-slate-900 p-6 md:p-8 flex flex-col justify-between min-h-[240px] shadow-xl">
+                <div className="relative z-10 max-w-md">
+                  <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-widest text-emerald-400">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                    <span>TODAY&apos;S QUEST</span>
+                  </div>
+
+                  <h2 className="text-2xl md:text-3xl font-extrabold text-slate-100 mt-2">
+                    {MOOD_ADVICE[mood].quest}
+                  </h2>
+                  <p className="text-sm text-slate-400 mt-1">
+                    Strength &amp; Conditioning • Build consistency
                   </p>
-                  <h2 className="mt-2 text-xl font-bold">{MOOD_ADVICE[mood].title}</h2>
-                  <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-300">{MOOD_ADVICE[mood].tip}</p>
+
+                  <div className="flex items-center gap-8 mt-6">
+                    <div>
+                      <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                        TARGET
+                      </p>
+                      <p className="text-sm font-bold text-slate-100 mt-0.5">1 Session</p>
+                    </div>
+                    <div>
+                      <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                        REWARD
+                      </p>
+                      <p className="text-sm font-bold text-amber-400 mt-0.5">+50 to +100 XP</p>
+                    </div>
+                  </div>
+
+                  <button
+                    onClick={() => setIsLogModalOpen(true)}
+                    className="mt-6 inline-flex items-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold text-xs px-5 py-2.5 rounded-xl transition-colors cursor-pointer"
+                  >
+                    <span>Start workout</span>
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
                 </div>
+
+                {/* Decorative Barbell Graphic */}
+                <svg
+                  className="hidden sm:block absolute right-6 top-1/2 -translate-y-1/2 w-52 h-52 opacity-80 pointer-events-none"
+                  viewBox="0 0 220 220"
+                  fill="none"
+                >
+                  <circle cx="110" cy="110" r="80" stroke="#10B981" strokeOpacity="0.18" strokeWidth="1" />
+                  <circle cx="110" cy="110" r="54" stroke="#10B981" strokeOpacity="0.28" strokeWidth="1.5" />
+                  <g transform="rotate(-24 110 110)">
+                    <rect x="20" y="106" width="180" height="8" rx="4" fill="#94A3B8" fillOpacity="0.65" />
+                    <rect x="44" y="74" width="12" height="72" rx="4" fill="#020617" stroke="#10B981" strokeWidth="2" />
+                    <rect x="60" y="82" width="10" height="56" rx="3" fill="#020617" stroke="#10B981" strokeWidth="2" />
+                    <rect x="150" y="82" width="10" height="56" rx="3" fill="#020617" stroke="#10B981" strokeWidth="2" />
+                    <rect x="164" y="74" width="12" height="72" rx="4" fill="#020617" stroke="#10B981" strokeWidth="2" />
+                  </g>
+                </svg>
+              </div>
+
+              {/* AI Coach Check-In Card */}
+              <div className="rounded-2xl border border-slate-800 bg-slate-900 p-6 flex flex-col justify-between shadow-xl">
+                <div>
+                  <div className="flex items-center gap-3">
+                    <div className="w-9 h-9 rounded-xl bg-emerald-950 border border-emerald-800/70 flex items-center justify-center text-emerald-400">
+                      <Sparkles className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <p className="text-[10px] font-bold uppercase tracking-widest text-emerald-400">
+                        AI COACH
+                      </p>
+                      <h3 className="text-base font-bold text-slate-100">How are you feeling?</h3>
+                    </div>
+                  </div>
+
+                  <p className="text-xs text-slate-400 mt-3 leading-relaxed">
+                    {MOOD_ADVICE[mood].tip}
+                  </p>
+
+                  <div className="grid grid-cols-3 gap-2.5 mt-5">
+                    <button
+                      type="button"
+                      onClick={() => setMood('drained')}
+                      className={`p-3 rounded-xl border text-center transition-all cursor-pointer ${
+                        mood === 'drained'
+                          ? 'bg-emerald-950/60 border-emerald-600 text-emerald-300'
+                          : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
+                      }`}
+                    >
+                      <BatteryLow className="w-4 h-4 mx-auto mb-1.5" />
+                      <span className="text-[11px] font-medium block">Drained</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setMood('tired')}
+                      className={`p-3 rounded-xl border text-center transition-all cursor-pointer ${
+                        mood === 'tired'
+                          ? 'bg-emerald-950/60 border-emerald-600 text-emerald-300'
+                          : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
+                      }`}
+                    >
+                      <Moon className="w-4 h-4 mx-auto mb-1.5" />
+                      <span className="text-[11px] font-medium block">A bit tired</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setMood('ready')}
+                      className={`p-3 rounded-xl border text-center transition-all cursor-pointer ${
+                        mood === 'ready'
+                          ? 'bg-emerald-950/60 border-emerald-600 text-emerald-300'
+                          : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
+                      }`}
+                    >
+                      <Rocket className="w-4 h-4 mx-auto mb-1.5 text-emerald-400" />
+                      <span className="text-[11px] font-medium block">Ready to go</span>
+                    </button>
+                  </div>
+                </div>
+
                 <button
                   type="button"
-                  onClick={() => setShowCoachChat((shown) => !shown)}
-                  className="inline-flex items-center gap-2 rounded-lg border border-emerald-800 px-3 py-2 text-sm text-emerald-300 hover:bg-emerald-950/60"
+                  onClick={() => setIsCoachModalOpen(true)}
+                  className="mt-5 text-xs text-slate-400 hover:text-emerald-400 flex items-center justify-center gap-1 pt-3 border-t border-slate-800 transition-colors cursor-pointer"
                 >
-                  Ask coach <ChevronRight className="h-4 w-4" />
+                  <span>Or chat with coach</span>
+                  <ChevronRight className="w-3.5 h-3.5" />
                 </button>
               </div>
-              <div className="mt-5 flex flex-wrap items-center gap-2">
-                <span className="mr-1 text-xs text-slate-400">How are you feeling?</span>
-                {([
-                  { id: 'drained', label: 'Drained', icon: BatteryLow },
-                  { id: 'tired', label: 'Tired', icon: Moon },
-                  { id: 'ready', label: 'Ready', icon: Rocket },
-                ] as const).map(({ id, label, icon: Icon }) => (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => setMood(id)}
-                    className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors ${
-                      mood === id
-                        ? 'border-emerald-600 bg-emerald-950 text-emerald-200'
-                        : 'border-slate-700 bg-slate-950/50 text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    <Icon className="h-4 w-4" />
-                    {label}
-                  </button>
-                ))}
-              </div>
-              <p className="mt-4 text-sm text-slate-300">
-                Today&apos;s quest: <span className="font-semibold text-emerald-300">{MOOD_ADVICE[mood].quest}</span>
-              </p>
-              {showCoachChat && (
-                <div className="mt-3 pt-3 border-t border-slate-800 space-y-2.5">
-                  <form onSubmit={handleAskCoach} className="flex gap-2">
-                    <input
-                      type="text"
-                      value={coachInput}
-                      onChange={(e) => setCoachInput(e.target.value)}
-                      placeholder="Ask about sets, pacing, or recovery..."
-                      className="flex-1 px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
-                    />
-                    <button
-                      type="submit"
-                      disabled={coachLoading}
-                      className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-slate-950 font-bold text-xs rounded-xl transition-colors cursor-pointer"
-                    >
-                      {coachLoading ? '...' : 'Ask'}
-                    </button>
-                  </form>
+            </div>
 
-                  {coachReply && (
-                    <div className="p-3 rounded-xl bg-slate-950 border border-emerald-800/50 text-xs text-slate-200 leading-relaxed">
-                      {coachReply}
+            {/* ROW 2: WEEKLY ACTIVITY + RECENT WORKOUTS (LEFT) & RECENT LOOT (RIGHT) */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+              <div className="lg:col-span-2 space-y-6">
+                <div className="rounded-2xl border border-slate-800 bg-slate-900 p-6 shadow-xl">
+                  <div className="flex items-center justify-between mb-6">
+                    <div>
+                      <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">
+                        YOUR PROGRESS
+                      </p>
+                      <h3 className="text-lg font-bold text-slate-100 mt-0.5">Weekly activity</h3>
+                    </div>
+                    <span className="text-xs text-slate-400">This week</span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 items-end">
+                    <div className="grid grid-cols-2 gap-4">
+                      <div>
+                        <p className="text-2xl font-extrabold text-slate-100">{weeklyWorkoutCount}</p>
+                        <p className="text-xs text-slate-400 mt-0.5">Workouts this week</p>
+                      </div>
+                      <div>
+                        <p className="text-2xl font-extrabold text-amber-400">{profile?.xp ?? 0}</p>
+                        <p className="text-xs text-slate-400 mt-0.5">Total XP earned</p>
+                      </div>
+                      <div>
+                        <p className="text-2xl font-extrabold text-slate-100">{inventory.length}</p>
+                        <p className="text-xs text-slate-400 mt-0.5">Loot unlocked</p>
+                      </div>
+                      <div>
+                        <p className="text-2xl font-extrabold text-emerald-400">
+                          Lv. {profile?.level ?? 1}
+                        </p>
+                        <p className="text-xs text-slate-400 mt-0.5">Current rank</p>
+                      </div>
+                    </div>
+
+                    <div className="h-36 flex items-end justify-between gap-2.5 pt-4">
+                      {weeklyBars.map((bar, idx) => (
+                        <div key={idx} className="flex-1 flex flex-col items-center gap-2 h-full justify-end">
+                          <div
+                            style={{ height: `${bar.heightPct}%` }}
+                            className={`w-full rounded-t-md transition-all duration-500 ${
+                              bar.isToday
+                                ? 'bg-emerald-500'
+                                : bar.count > 0
+                                ? 'bg-slate-700'
+                                : 'bg-slate-800'
+                            }`}
+                          />
+                          <span
+                            className={`text-[10px] font-bold ${
+                              bar.isToday ? 'text-emerald-400' : 'text-slate-400'
+                            }`}
+                          >
+                            {bar.label}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border border-slate-800 bg-slate-900 p-6 shadow-xl">
+                  <div className="flex items-center justify-between mb-4">
+                    <div>
+                      <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">
+                        HISTORY
+                      </p>
+                      <h3 className="text-lg font-bold text-slate-100 mt-0.5">Recent workouts</h3>
+                    </div>
+                    <button
+                      onClick={() => setActiveTab('workouts')}
+                      className="text-xs text-slate-400 hover:text-emerald-400 flex items-center gap-1 cursor-pointer"
+                    >
+                      <span>View all</span>
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  {workouts.length === 0 ? (
+                    <p className="text-sm text-slate-400 py-4">
+                      No sessions logged yet. Hit <span className="text-emerald-400">+ Log workout</span> to claim your first drop!
+                    </p>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {workouts.slice(0, 3).map((w) => (
+                        <div
+                          key={w.id}
+                          className="flex items-center justify-between bg-slate-950 border border-slate-800 rounded-xl p-3.5"
+                        >
+                          <div className="flex items-center gap-3.5 min-w-0">
+                            <div className="w-10 h-10 rounded-xl bg-emerald-950 border border-emerald-800/60 flex items-center justify-center text-emerald-400 shrink-0">
+                              <Dumbbell className="w-4 h-4" />
+                            </div>
+                            <div className="truncate">
+                              <p className="text-sm font-bold text-slate-100 truncate">
+                                {w.stats_summary}
+                              </p>
+                              <p className="text-xs text-slate-400 capitalize">
+                                {w.workout_type} • {new Date(w.created_at).toLocaleDateString()}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="text-right shrink-0 ml-3">
+                            <p className="text-xs font-bold text-amber-400">
+                              {w.stats_summary.startsWith('[PR]') ? '+100 XP' : '+50 XP'}
+                            </p>
+                            <p className="text-[10px] text-slate-400">completed</p>
+                          </div>
+                        </div>
+                      ))}
                     </div>
                   )}
                 </div>
-              )}
-            </section>
+              </div>
 
-            <section className="grid gap-6 xl:grid-cols-2">
-              <div className="rounded-xl border border-slate-800 bg-slate-900 p-5">
-                <div className="mb-4 flex items-center justify-between">
-                  <h2 className="text-lg font-bold">Recent workouts</h2>
-                  <button type="button" onClick={() => setActiveTab('workouts')} className="text-sm text-emerald-400 hover:underline">
-                    View all
-                  </button>
-                </div>
-                {workouts.length === 0 ? (
-                  <p className="text-sm text-slate-500">No workouts yet. Log your first session to get started.</p>
-                ) : (
-                  <ul className="space-y-3">
-                    {workouts.slice(0, 5).map((workout) => (
-                      <li key={workout.id} className="rounded-lg border border-slate-800 bg-slate-950 p-3">
-                        <div className="flex items-center justify-between gap-3">
-                          <span className="rounded bg-emerald-950 px-2 py-1 text-[10px] font-bold uppercase text-emerald-300">
-                            {workout.workout_type}
-                          </span>
-                          <span className="text-xs text-slate-500">
-                            {new Date(workout.created_at).toLocaleDateString()}
-                          </span>
-                        </div>
-                        <p className="mt-2 text-sm text-slate-200">{workout.stats_summary}</p>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-              <div className="rounded-xl border border-slate-800 bg-slate-900 p-5">
-                <div className="mb-4 flex items-center justify-between">
-                  <h2 className="text-lg font-bold">Latest loot</h2>
-                  <button type="button" onClick={() => setActiveTab('loot')} className="text-sm text-emerald-400 hover:underline">
-                    View all
-                  </button>
-                </div>
-                {inventory.length === 0 ? (
-                  <p className="text-sm text-slate-500">Complete a workout to unlock your first item drop.</p>
-                ) : (
-                  <ul className="space-y-3">
-                    {inventory.slice(0, 4).map((item) => (
-                      <li key={item.id} className={`rounded-lg border p-3 ${RARITY_BADGE[item.rarity]}`}>
-                        <p className="text-[10px] font-bold uppercase tracking-wider">
-                          {item.rarity} · {item.item_type}
+              {/* Right Column: Recent Loot & Unclaimed Drop */}
+              <div className="rounded-2xl border border-slate-800 bg-slate-900 p-6 flex flex-col justify-between shadow-xl">
+                <div>
+                  <div className="flex items-center justify-between mb-5">
+                    <div>
+                      <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">
+                        REWARDS
+                      </p>
+                      <h3 className="text-lg font-bold text-slate-100 mt-0.5">Recent loot</h3>
+                    </div>
+                    <button
+                      onClick={() => setActiveTab('loot')}
+                      className="text-xs text-slate-400 hover:text-emerald-400 flex items-center gap-1 cursor-pointer"
+                    >
+                      <span>Inventory</span>
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  <div className="rounded-2xl border border-slate-800 bg-slate-950 p-6 text-center mb-5">
+                    <div className="w-14 h-14 mx-auto rounded-2xl bg-emerald-950 border border-emerald-800/70 flex items-center justify-center text-emerald-400">
+                      <Gift className="w-6 h-6" />
+                    </div>
+
+                    {unclaimedDrop ? (
+                      <>
+                        <p className="text-[10px] font-extrabold uppercase tracking-widest text-amber-400 mt-4">
+                          {unclaimedDrop.rarity} DROP
                         </p>
-                        <p className="mt-1 text-sm font-semibold">{item.item_name}</p>
-                      </li>
-                    ))}
-                  </ul>
-                )}
+                        <h4 className="text-base font-bold text-slate-100 mt-1">Unclaimed reward</h4>
+                        <p className="text-xs text-slate-400 mt-1">
+                          Earned from your latest workout
+                        </p>
+                        <button
+                          onClick={() => {
+                            setRevealedDrop(unclaimedDrop)
+                            setUnclaimedDrop(null)
+                          }}
+                          className="mt-4 inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-slate-950 text-xs font-bold px-4 py-2 rounded-xl transition-colors cursor-pointer"
+                        >
+                          <span>Open drop</span>
+                          <Sparkles className="w-3.5 h-3.5" />
+                        </button>
+                      </>
+                    ) : revealedDrop ? (
+                      <>
+                        <p className="text-[10px] font-extrabold uppercase tracking-widest text-emerald-400 mt-4">
+                          UNLOCKED • {revealedDrop.rarity}
+                        </p>
+                        <h4 className="text-base font-bold text-slate-100 mt-1">
+                          {revealedDrop.item_name}
+                        </h4>
+                        <p className="text-xs text-slate-400 mt-1">
+                          Added to your {revealedDrop.item_type} slot
+                        </p>
+                      </>
+                    ) : (
+                      <>
+                        <p className="text-[10px] font-extrabold uppercase tracking-widest text-emerald-400 mt-4">
+                          NEXT LOOT CRATE
+                        </p>
+                        <h4 className="text-base font-bold text-slate-100 mt-1">Ready to earn</h4>
+                        <p className="text-xs text-slate-400 mt-1">
+                          Complete a workout to roll gear
+                        </p>
+                        <button
+                          onClick={() => setIsLogModalOpen(true)}
+                          className="mt-4 inline-flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 text-xs font-semibold px-4 py-2 rounded-xl transition-colors cursor-pointer"
+                        >
+                          <span>Log session</span>
+                          <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                <div className="space-y-2.5">
+                  {inventory.slice(0, 2).map((item) => (
+                    <div
+                      key={item.id}
+                      className="flex items-center justify-between bg-slate-950 border border-slate-800 rounded-xl p-3"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-9 h-9 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-center text-xs font-bold text-emerald-400 shrink-0">
+                          {item.item_name.slice(0, 2).toUpperCase()}
+                        </div>
+                        <div className="truncate">
+                          <p className="text-sm font-semibold text-slate-100 truncate">
+                            {item.item_name}
+                          </p>
+                          <p className="text-[11px] text-slate-400">
+                            {item.rarity} {item.item_type.toLowerCase()}
+                          </p>
+                        </div>
+                      </div>
+                      <ChevronRight className="w-4 h-4 text-slate-500 shrink-0" />
+                    </div>
+                  ))}
+                </div>
               </div>
-            </section>
-          </div>
+            </div>
+          </>
         )}
 
         {activeTab === 'workouts' && (
-          <section className="rounded-xl border border-slate-800 bg-slate-900 p-5">
-            <div className="mb-5 flex items-center justify-between gap-4">
-              <h2 className="text-xl font-bold">Workout history</h2>
-              <span className="text-sm text-slate-500">{workouts.length} sessions</span>
-            </div>
+          <div className="rounded-2xl border border-slate-800 bg-slate-900 p-6 shadow-xl">
+            <h2 className="text-lg font-bold text-slate-100 mb-4">All Logged Workouts ({workouts.length})</h2>
             {workouts.length === 0 ? (
-              <p className="text-sm text-slate-500">No workouts logged yet.</p>
+              <p className="text-sm text-slate-400">No workouts logged yet.</p>
             ) : (
-              <ul className="space-y-3">
-                {workouts.map((workout) => (
-                  <li key={workout.id} className="rounded-lg border border-slate-800 bg-slate-950 p-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="rounded bg-emerald-950 px-2 py-1 text-[10px] font-bold uppercase text-emerald-300">
-                        {workout.workout_type}
+              <div className="space-y-3">
+                {workouts.map((w) => (
+                  <div
+                    key={w.id}
+                    className="flex items-center justify-between bg-slate-950 border border-slate-800 rounded-xl p-4"
+                  >
+                    <div>
+                      <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800/60">
+                        {w.workout_type}
                       </span>
-                      <span className="text-xs text-slate-500">
-                        {new Date(workout.created_at).toLocaleString()}
-                      </span>
+                      <p className="text-sm font-semibold text-slate-100 mt-1.5">{w.stats_summary}</p>
                     </div>
-                    <p className="mt-2 text-sm">{workout.stats_summary}</p>
-                  </li>
+                    <span className="text-xs text-slate-400">
+                      {new Date(w.created_at).toLocaleDateString()}
+                    </span>
+                  </div>
                 ))}
-              </ul>
+              </div>
             )}
-          </section>
+          </div>
         )}
 
         {activeTab === 'loot' && (
-          <section className="rounded-xl border border-slate-800 bg-slate-900 p-5">
-            <h2 className="mb-5 text-xl font-bold">Loot inventory ({inventory.length})</h2>
+          <div className="rounded-2xl border border-slate-800 bg-slate-900 p-6 shadow-xl">
+            <h2 className="text-lg font-bold text-slate-100 mb-4">Loot Inventory ({inventory.length})</h2>
             {inventory.length === 0 ? (
-              <p className="text-sm text-slate-500">Complete a workout to unlock your first item drop.</p>
+              <p className="text-sm text-slate-400">No items unlocked yet.</p>
             ) : (
-              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
                 {inventory.map((item) => (
-                  <article key={item.id} className={`rounded-lg border p-4 ${RARITY_BADGE[item.rarity]}`}>
-                    <p className="text-[10px] font-bold uppercase tracking-wider">
-                      {item.rarity} · {item.item_type}
+                  <div
+                    key={item.id}
+                    className={`rounded-xl border p-4 ${RARITY_BADGE[item.rarity]}`}
+                  >
+                    <p className="text-[10px] font-bold uppercase tracking-wider opacity-80">
+                      {item.rarity} • {item.item_type}
                     </p>
-                    <p className="mt-2 font-semibold">{item.item_name}</p>
-                  </article>
+                    <p className="text-base font-bold text-slate-100 mt-1">{item.item_name}</p>
+                  </div>
                 ))}
               </div>
             )}
-          </section>
+          </div>
         )}
 
         {activeTab === 'profile' && (
-          <section className="max-w-xl rounded-xl border border-slate-800 bg-slate-900 p-6">
+          <div className="rounded-2xl border border-slate-800 bg-slate-900 p-6 max-w-lg space-y-4 shadow-xl">
             <div className="flex items-center gap-4">
-              <div className="flex h-14 w-14 items-center justify-center rounded-full border border-emerald-800 bg-emerald-950 text-lg font-bold text-emerald-300">
+              <div className="w-14 h-14 rounded-full bg-emerald-950 border border-emerald-800/70 flex items-center justify-center text-lg font-bold text-emerald-400">
                 {initials}
               </div>
               <div>
-                <h2 className="text-xl font-bold">{displayName}</h2>
-                <p className="text-sm text-slate-400">Level {profile?.level ?? 1} · {profile?.xp ?? 0} XP</p>
+                <h2 className="text-xl font-bold text-slate-100">{displayName}</h2>
+                <p className="text-xs text-slate-400 font-mono">{user?.email}</p>
+              </div>
+            </div>
+            <div className="grid grid-cols-3 gap-3 pt-2">
+              <div className="bg-slate-950 p-3.5 rounded-xl border border-slate-800">
+                <p className="text-[10px] text-slate-400 uppercase font-bold">Level</p>
+                <p className="text-xl font-extrabold text-emerald-400 mt-0.5">{profile?.level ?? 1}</p>
+              </div>
+              <div className="bg-slate-950 p-3.5 rounded-xl border border-slate-800">
+                <p className="text-[10px] text-slate-400 uppercase font-bold">Total XP</p>
+                <p className="text-xl font-extrabold text-amber-400 mt-0.5">{profile?.xp ?? 0}</p>
+              </div>
+              <div className="bg-slate-950 p-3.5 rounded-xl border border-slate-800">
+                <p className="text-[10px] text-slate-400 uppercase font-bold">Gear</p>
+                <p className="text-xl font-extrabold text-emerald-400 mt-0.5">{inventory.length}</p>
               </div>
             </div>
             <button
-              type="button"
               onClick={handleLogout}
-              className="mt-6 inline-flex items-center gap-2 rounded-lg border border-red-900 px-4 py-2 text-sm text-red-300 hover:bg-red-950/50"
+              className="w-full bg-red-950/50 hover:bg-red-900 text-red-200 border border-red-800 font-semibold text-sm py-2.5 rounded-xl transition-colors cursor-pointer"
             >
-              <LogOut className="h-4 w-4" />
-              Log out
+              Sign Out
             </button>
-          </section>
+          </div>
         )}
       </main>
 
-      {isLogModalOpen && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center overflow-y-auto bg-black/70 p-4">
-          <section className="w-full max-w-lg rounded-xl border border-slate-700 bg-slate-900 p-6 shadow-2xl">
-            <div className="mb-5 flex items-center justify-between">
-              <h2 className="text-xl font-bold">Log a workout</h2>
+      {/* MODAL: AI COACH DAILY CHECK-IN */}
+      {isCoachModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-xl rounded-2xl bg-slate-900 border border-slate-800 p-6 shadow-2xl flex flex-col max-h-[82vh]">
+            <div className="flex items-start justify-between gap-4 pb-4 border-b border-slate-800">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-emerald-950 border border-emerald-700/60 flex items-center justify-center text-emerald-400 shrink-0">
+                  <Sparkles className="w-5 h-5" />
+                </div>
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-widest text-emerald-400">
+                    AI COACH
+                  </p>
+                  <h3 className="text-lg font-bold text-slate-100 leading-tight">
+                    Daily check-in
+                  </h3>
+                </div>
+              </div>
+
               <button
                 type="button"
-                onClick={() => setIsLogModalOpen(false)}
-                aria-label="Close workout form"
-                className="text-slate-400 hover:text-slate-100"
+                onClick={() => setIsCoachModalOpen(false)}
+                aria-label="Close coach modal"
+                className="text-slate-400 hover:text-slate-100 bg-slate-950 hover:bg-slate-800 border border-slate-800 p-2 rounded-lg transition-colors cursor-pointer"
               >
-                <X className="h-5 w-5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
+
+            <div className="flex-1 overflow-y-auto py-5 space-y-3.5 min-h-[200px]">
+              <div className="max-w-md rounded-xl bg-slate-950 border border-slate-800 px-4 py-3 text-sm text-slate-200 leading-relaxed">
+                How&apos;s your body feeling today? Tell me about your energy, soreness, or sleep.
+              </div>
+
+              {coachMessages.map((msg, idx) => (
+                <div
+                  key={idx}
+                  className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
+                >
+                  <div
+                    className={`max-w-[85%] rounded-xl px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap ${
+                      msg.role === 'user'
+                        ? 'bg-emerald-950/70 border border-emerald-700/60 text-emerald-100'
+                        : 'bg-slate-950 border border-slate-800 text-slate-200'
+                    }`}
+                  >
+                    {msg.content || (coachLoading && idx === coachMessages.length - 1 ? 'Thinking...' : '')}
+                  </div>
+                </div>
+              ))}
+              <div ref={chatEndRef} />
+            </div>
+
+            <form onSubmit={handleSendCoachMessage} className="flex items-center gap-2.5 pt-2">
+              <input
+                type="text"
+                value={coachInput}
+                onChange={(e) => setCoachInput(e.target.value)}
+                placeholder="e.g. Slept poorly, shoulders feel good..."
+                className="flex-1 px-4 py-2.5 bg-slate-950 border border-emerald-500/50 focus:border-emerald-400 rounded-xl text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none transition-colors"
+              />
+              <button
+                type="submit"
+                disabled={coachLoading || !coachInput.trim()}
+                aria-label="Send message to AI Coach"
+                className="w-11 h-11 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-slate-950 flex items-center justify-center transition-colors shrink-0 cursor-pointer"
+              >
+                <Send className="w-4 h-4" />
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: LOG WORKOUT */}
+      {isLogModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl bg-slate-900 border border-slate-800 p-6 shadow-2xl">
+            <div className="flex items-center justify-between mb-4">
+              <div className="flex items-center gap-2">
+                <Trophy className="w-5 h-5 text-emerald-400" />
+                <h3 className="text-lg font-bold text-slate-100">Log Training Session</h3>
+              </div>
+              <button
+                onClick={() => setIsLogModalOpen(false)}
+                className="text-slate-400 hover:text-slate-100 p-1 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
             {logStatus && (
-              <p role="status" className="mb-4 rounded-lg border border-red-800 bg-red-950/50 p-3 text-sm text-red-200">
+              <div className="bg-red-950/40 border border-red-800 text-red-200 text-xs p-3 rounded-xl mb-4">
                 {logStatus}
-              </p>
+              </div>
             )}
+
             <form onSubmit={handleLogWorkout} className="space-y-4">
               <div>
-                <label htmlFor="workout-type" className="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  Workout type
+                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+                  Workout Type
                 </label>
                 <select
-                  id="workout-type"
                   value={workoutType}
-                  onChange={(event) => setWorkoutType(event.target.value)}
-                  className="w-full rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 text-slate-100 focus:border-emerald-500 focus:outline-none"
+                  onChange={(e) => setWorkoutType(e.target.value)}
+                  className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl focus:outline-none focus:border-emerald-500 text-sm text-slate-100"
                 >
                   <option value="gym">Gym / Strength Training</option>
                   <option value="bike">Outdoor Bicycling</option>
                 </select>
               </div>
+
               <div>
-                <label htmlFor="workout-summary" className="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  Workout details / stats
+                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+                  Workout Details / Stats
                 </label>
                 <input
-                  id="workout-summary"
                   type="text"
                   value={statsSummary}
-                  onChange={(event) => setStatsSummary(event.target.value)}
+                  onChange={(e) => setStatsSummary(e.target.value)}
                   required
-                  placeholder="e.g., Squats: 225 lbs x 5 reps, 3 sets"
-                  className="w-full rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 text-slate-100 focus:border-emerald-500 focus:outline-none"
+                  placeholder="e.g., Push Day: Bench 185lbs x 5, 4 sets"
+                  className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl focus:outline-none focus:border-emerald-500 text-sm text-slate-100"
                 />
               </div>
-              <label className="flex cursor-pointer items-start gap-2.5 text-sm text-slate-300">
+
+              <label className="flex items-center gap-2.5 text-xs text-slate-300 cursor-pointer select-none bg-slate-950 p-3 rounded-xl border border-slate-800">
                 <input
                   type="checkbox"
                   checked={isPr}
-                  onChange={(event) => setIsPr(event.target.checked)}
-                  className="mt-0.5 h-4 w-4 accent-emerald-500"
+                  onChange={(e) => setIsPr(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-700 bg-slate-900 text-emerald-500 focus:ring-emerald-500"
                 />
-                <span>Personal record (+100 XP and boosted rare drop odds)</span>
+                <span>Personal Record (PR) achieved (+100 XP &amp; boosted rare drop odds)</span>
               </label>
+
               <button
                 type="submit"
                 disabled={submitting}
-                className="w-full rounded-lg bg-emerald-600 py-2.5 font-bold text-slate-950 transition-colors hover:bg-emerald-500 disabled:opacity-50"
+                className="w-full bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-slate-950 font-bold text-sm py-3 rounded-xl transition-colors cursor-pointer"
               >
-                {submitting ? 'Saving workout...' : 'Save workout'}
+                {submitting ? 'Rolling Loot...' : 'Complete Workout & Roll Loot'}
               </button>
             </form>
-          </section>
-        </div>
-      )}
-
-      {(unclaimedDrop || revealedDrop) && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
-          <section className="w-full max-w-sm rounded-xl border border-amber-700/60 bg-slate-900 p-6 text-center shadow-2xl">
-            {unclaimedDrop ? (
-              <>
-                <Trophy className="mx-auto h-10 w-10 text-amber-300" />
-                <p className="mt-3 text-xs font-bold uppercase tracking-widest text-amber-300">Loot drop unlocked</p>
-                <p className="mt-2 text-slate-300">Your workout earned a new reward.</p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setRevealedDrop(unclaimedDrop)
-                    setUnclaimedDrop(null)
-                  }}
-                  className="mt-5 rounded-lg bg-amber-400 px-5 py-2.5 font-bold text-slate-950 hover:bg-amber-300"
-                >
-                  Reveal loot
-                </button>
-              </>
-            ) : revealedDrop ? (
-              <>
-                <Sparkles className="mx-auto h-10 w-10 text-amber-300" />
-                <p className="mt-3 text-xs font-bold uppercase tracking-widest text-amber-300">
-                  {revealedDrop.rarity} · {revealedDrop.item_type}
-                </p>
-                <p className="mt-2 text-xl font-bold">{revealedDrop.item_name}</p>
-                <button
-                  type="button"
-                  onClick={() => setRevealedDrop(null)}
-                  className="mt-5 rounded-lg bg-emerald-600 px-5 py-2.5 font-bold text-slate-950 hover:bg-emerald-500"
-                >
-                  Awesome
-                </button>
-              </>
-            ) : null}
-          </section>
+          </div>
         </div>
       )}
     </div>
