@@ -5,7 +5,7 @@ const ai = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,
 })
 
-const MODELS = ['gemini-3.5-flash-lite', 'gemini-3.8-flash']
+const MODELS = ['gemini-3.8-flash', 'gemini-2.5-flash-lite']
 
 export async function POST(req: NextRequest) {
   try {
