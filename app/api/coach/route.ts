@@ -42,7 +42,6 @@ Reply in 2 short sentences (under 55 words). Match mood intensity. Mention +50 X
             systemInstruction,
             temperature: 0.6,
             maxOutputTokens: 100,
-            thinkingConfig: { thinkingBudget: 0 },
           },
         })
         break
