@@ -425,7 +425,11 @@ export default function DashboardPage() {
 
   const handleLogWorkout = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
-    if (!user || !profile) return
+    if (!user) {
+      setLogStatus('Session expired—please sign in again.')
+    return
+    }
+    const activeProfile = profile ?? { id: user.id, username: 'Player', level: 1, xp: 0 }
 
     setSubmitting(true)
     setLogStatus('Saving session & rolling loot...')
@@ -451,7 +455,7 @@ export default function DashboardPage() {
       return
     }
 
-    const newXp = (profile.xp || 0) + xpEarned
+    const newXp = (profile?.xp || 0) + xpEarned
     const newLevel = Math.floor(newXp / 100) + 1
 
     const { data: updatedProfile } = await supabase
