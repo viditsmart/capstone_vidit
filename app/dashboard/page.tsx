@@ -50,6 +50,8 @@ interface CoachMessage {
   content: string
 }
 
+type ActivityCategory = 'strength' | 'cardio' | 'sports' | 'conditioning'
+
 const LOOT_TABLE: Record<
   LootItem['rarity'],
   { item_name: string; item_type: string }[]
@@ -129,6 +131,87 @@ const MOOD_ADVICE: Record<MoodOption, { title: string; tip: string; quest: strin
   },
 }
 
+const WORKOUT_CATEGORIES: Record<
+  ActivityCategory,
+  {
+    label: string
+    presets: { label: string; title: string; metricA: string; metricB: string; duration: string }[]
+    metricALabel: string
+    metricAOptions: string[]
+    metricBLabel: string
+    metricBOptions: string[]
+    durationOptions: string[]
+  }
+> = {
+  strength: {
+    label: 'Strength',
+    presets: [
+      { label: 'Push Day', title: 'Push Day', metricA: 'Bench Press 185 lbs', metricB: '4x6', duration: '45 min' },
+      { label: 'Pull Day', title: 'Pull Day', metricA: 'Lat Pulldown 140 lbs', metricB: '4x8', duration: '45 min' },
+      { label: 'Leg Day', title: 'Leg Day', metricA: 'Barbell Squat 225 lbs', metricB: '4x5', duration: '60 min' },
+      { label: 'Full Body', title: 'Full Body', metricA: 'Deadlift 225 lbs', metricB: '3x5', duration: '60 min' },
+    ],
+    metricALabel: 'Top Exercise & Load',
+    metricAOptions: [
+      'Bench Press 135 lbs',
+      'Bench Press 185 lbs',
+      'Bench Press 225 lbs',
+      'Barbell Squat 185 lbs',
+      'Barbell Squat 225 lbs',
+      'Deadlift 225 lbs',
+      'Deadlift 275 lbs',
+      'Overhead Press 115 lbs',
+      'Lat Pulldown 140 lbs',
+      'Bodyweight Pull-Ups',
+    ],
+    metricBLabel: 'Sets x Reps',
+    metricBOptions: ['3x5', '4x5', '4x6', '3x8', '4x8', '3x10', '3x12'],
+    durationOptions: ['30 min', '45 min', '60 min', '75 min', '90 min'],
+  },
+  cardio: {
+    label: 'Cardio',
+    presets: [
+      { label: 'Outdoor Bike', title: 'Outdoor Biking', metricA: '10 mi', metricB: 'Moderate Pace', duration: '35 min' },
+      { label: 'Long Ride', title: 'Road Cycling Loop', metricA: '20 mi', metricB: 'Endurance Pace', duration: '65 min' },
+      { label: '5K Run', title: 'Outdoor Run', metricA: '3.1 mi', metricB: 'Tempo Pace', duration: '28 min' },
+      { label: 'Incline Walk', title: 'Treadmill Incline', metricA: '2.5 mi', metricB: '12% Incline', duration: '30 min' },
+    ],
+    metricALabel: 'Distance',
+    metricAOptions: ['1 mi', '2.5 mi', '3.1 mi (5K)', '5 mi', '6.2 mi (10K)', '10 mi', '15 mi', '20 mi', '25 mi'],
+    metricBLabel: 'Pace / Effort',
+    metricBOptions: ['Recovery Pace', 'Moderate Pace', 'Tempo Pace', 'Endurance Pace', 'Sprint Intervals'],
+    durationOptions: ['20 min', '30 min', '35 min', '45 min', '60 min', '75 min', '90 min'],
+  },
+  sports: {
+    label: 'Sports',
+    presets: [
+      { label: 'Basketball', title: 'Basketball Run', metricA: 'Full Court', metricB: 'High Intensity', duration: '60 min' },
+      { label: 'Soccer', title: 'Soccer Match', metricA: '7v7 / Full Field', metricB: 'High Intensity', duration: '60 min' },
+      { label: 'Martial Arts', title: 'Martial Arts / Sparring', metricA: 'Drills & Pads', metricB: 'Moderate Effort', duration: '45 min' },
+      { label: 'Tennis / Pickleball', title: 'Court Session', metricA: 'Singles / Doubles', metricB: 'Moderate Effort', duration: '60 min' },
+    ],
+    metricALabel: 'Format',
+    metricAOptions: ['Full Court', 'Half Court', '7v7 / Full Field', 'Drills & Pads', 'Singles / Doubles', 'Pickup Game'],
+    metricBLabel: 'Intensity',
+    metricBOptions: ['Casual', 'Moderate Effort', 'High Intensity', 'Competitive'],
+    durationOptions: ['30 min', '45 min', '60 min', '90 min', '120 min'],
+  },
+  conditioning: {
+    label: 'HIIT & Mobility',
+    presets: [
+      { label: 'HIIT Circuit', title: 'HIIT Conditioning', metricA: 'Tabata / EMOM', metricB: 'Max Effort', duration: '25 min' },
+      { label: 'Core & Abs', title: 'Core & Stability', metricA: 'Planks & Hanging Raises', metricB: 'Moderate Effort', duration: '20 min' },
+      { label: 'Mobility Flow', title: 'Full-Body Mobility', metricA: 'Dynamic Stretch', metricB: 'Recovery', duration: '20 min' },
+      { label: 'Jump Rope', title: 'Jump Rope Conditioning', metricA: 'Intervals', metricB: 'High Intensity', duration: '20 min' },
+    ],
+    metricALabel: 'Focus',
+    metricAOptions: ['Tabata / EMOM', 'Planks & Hanging Raises', 'Dynamic Stretch', 'Kettlebell Swings', 'Intervals'],
+    metricBLabel: 'Effort',
+    metricBOptions: ['Recovery', 'Light', 'Moderate Effort', 'High Intensity', 'Max Effort'],
+    durationOptions: ['15 min', '20 min', '25 min', '30 min', '45 min'],
+  },
+}
+
 export default function DashboardPage() {
   const [user, setUser] = useState<any>(null)
   const [profile, setProfile] = useState<Profile | null>(null)
@@ -149,9 +232,12 @@ export default function DashboardPage() {
   const [coachMessages, setCoachMessages] = useState<CoachMessage[]>([])
   const chatEndRef = useRef<HTMLDivElement | null>(null)
 
-  // Workout Logger State
-  const [workoutType, setWorkoutType] = useState<string>('gym')
-  const [statsSummary, setStatsSummary] = useState<string>('')
+  // Multi-Category Workout Logger State
+  const [workoutType, setWorkoutType] = useState<ActivityCategory>('strength')
+  const [sessionTitle, setSessionTitle] = useState<string>('Push Day')
+  const [metricA, setMetricA] = useState<string>('Bench Press 185 lbs')
+  const [metricB, setMetricB] = useState<string>('4x6')
+  const [sessionDuration, setSessionDuration] = useState<string>('45 min')
   const [isPr, setIsPr] = useState<boolean>(false)
   const [logStatus, setLogStatus] = useState<string>('')
 
@@ -253,6 +339,19 @@ export default function DashboardPage() {
     }
   }, [router])
 
+  const handleSelectCategory = (cat: ActivityCategory) => {
+    setWorkoutType(cat)
+    const first = WORKOUT_CATEGORIES[cat].presets[0]
+    setSessionTitle(first.title)
+    setMetricA(first.metricA)
+    setMetricB(first.metricB)
+    setSessionDuration(first.duration)
+  }
+
+  const builtSummary = useMemo(() => {
+    return `${sessionTitle} • ${metricA} (${metricB}) • ${sessionDuration}`
+  }, [sessionTitle, metricA, metricB, sessionDuration])
+
   const handleSendCoachMessage = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     const promptText = coachInput.trim()
@@ -331,7 +430,7 @@ export default function DashboardPage() {
     setSubmitting(true)
     setLogStatus('Saving session & rolling loot...')
 
-    const formattedSummary = isPr ? `[PR] ${statsSummary.trim()}` : statsSummary.trim()
+    const formattedSummary = isPr ? `[PR] ${builtSummary}` : builtSummary
     const xpEarned = isPr ? 100 : 50
 
     const { data: insertedWorkout, error: workoutError } = await supabase
@@ -383,7 +482,6 @@ export default function DashboardPage() {
 
     setRevealedDrop(null)
     setUnclaimedDrop(drop)
-    setStatsSummary('')
     setIsPr(false)
     setLogStatus('')
     setSubmitting(false)
@@ -1127,13 +1225,14 @@ export default function DashboardPage() {
       {/* MODAL: LOG WORKOUT */}
       {isLogModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-md rounded-2xl bg-slate-900 border border-slate-800 p-6 shadow-2xl">
+          <div className="w-full max-w-lg rounded-2xl bg-slate-900 border border-slate-800 p-6 shadow-2xl">
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center gap-2">
                 <Trophy className="w-5 h-5 text-emerald-400" />
                 <h3 className="text-lg font-bold text-slate-100">Log Training Session</h3>
               </div>
               <button
+                type="button"
                 onClick={() => setIsLogModalOpen(false)}
                 className="text-slate-400 hover:text-slate-100 p-1 cursor-pointer"
               >
@@ -1148,32 +1247,106 @@ export default function DashboardPage() {
             )}
 
             <form onSubmit={handleLogWorkout} className="space-y-4">
-              <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
-                  Workout Type
-                </label>
-                <select
-                  value={workoutType}
-                  onChange={(e) => setWorkoutType(e.target.value)}
-                  className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl focus:outline-none focus:border-emerald-500 text-sm text-slate-100"
-                >
-                  <option value="gym">Gym / Strength Training</option>
-                  <option value="bike">Outdoor Bicycling</option>
-                </select>
+              {/* 4-Category Activity Tabs */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {(Object.keys(WORKOUT_CATEGORIES) as ActivityCategory[]).map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => handleSelectCategory(cat)}
+                    className={`py-2 px-2.5 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
+                      workoutType === cat
+                        ? 'bg-emerald-950/70 border-emerald-500 text-emerald-300'
+                        : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
+                    }`}
+                  >
+                    {WORKOUT_CATEGORIES[cat].label}
+                  </button>
+                ))}
               </div>
 
+              {/* One-Tap Quick Presets for Selected Category */}
               <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
-                  Workout Details / Stats
+                <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
+                  Quick Presets
                 </label>
-                <input
-                  type="text"
-                  value={statsSummary}
-                  onChange={(e) => setStatsSummary(e.target.value)}
-                  required
-                  placeholder="e.g., Push Day: Bench 185lbs x 5, 4 sets"
-                  className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl focus:outline-none focus:border-emerald-500 text-sm text-slate-100"
-                />
+                <div className="flex flex-wrap gap-2">
+                  {WORKOUT_CATEGORIES[workoutType].presets.map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => {
+                        setSessionTitle(preset.title)
+                        setMetricA(preset.metricA)
+                        setMetricB(preset.metricB)
+                        setSessionDuration(preset.duration)
+                      }}
+                      className={`px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
+                        sessionTitle === preset.title
+                          ? 'bg-emerald-600 text-slate-950 border-emerald-500 font-bold'
+                          : 'bg-slate-950 text-slate-300 border-slate-800 hover:border-slate-700'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Dynamic Controls Tailored to Selected Category */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
+                    {WORKOUT_CATEGORIES[workoutType].metricALabel}
+                  </label>
+                  <select
+                    value={metricA}
+                    onChange={(e) => setMetricA(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
+                  >
+                    {WORKOUT_CATEGORIES[workoutType].metricAOptions.map((opt) => (
+                      <option key={opt}>{opt}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
+                    {WORKOUT_CATEGORIES[workoutType].metricBLabel}
+                  </label>
+                  <select
+                    value={metricB}
+                    onChange={(e) => setMetricB(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
+                  >
+                    {WORKOUT_CATEGORIES[workoutType].metricBOptions.map((opt) => (
+                      <option key={opt}>{opt}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
+                    Duration
+                  </label>
+                  <select
+                    value={sessionDuration}
+                    onChange={(e) => setSessionDuration(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
+                  >
+                    {WORKOUT_CATEGORIES[workoutType].durationOptions.map((opt) => (
+                      <option key={opt}>{opt}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Live Summary Preview */}
+              <div className="rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                  Log Summary Preview
+                </p>
+                <p className="text-xs font-semibold text-emerald-400 mt-0.5">{builtSummary}</p>
               </div>
 
               <label className="flex items-center gap-2.5 text-xs text-slate-300 cursor-pointer select-none bg-slate-950 p-3 rounded-xl border border-slate-800">
