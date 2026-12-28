@@ -27,6 +27,7 @@ interface Profile {
   username: string | null
   level: number
   xp: number
+  streak_freezes?: number
 }
 
 interface Workout {
@@ -212,6 +213,51 @@ const WORKOUT_CATEGORIES: Record<
   },
 }
 
+function calculateStreak(workouts: { created_at: string }[], freezesAvailable: number) {
+  if (!workouts.length) return { streak: 0, freezesUsed: 0 }
+
+  // Convert each workout timestamp to a local YYYY-MM-DD calendar day and deduplicate
+  const uniqueDays = Array.from(
+    new Set(
+      workouts.map((w) => new Date(w.created_at).toLocaleDateString('en-CA'))
+    )
+  ).sort((a, b) => (a > b ? -1 : 1)) // newest first
+
+  let streak = 0
+  let freezesUsed = 0
+  let expected = new Date()
+  expected.setHours(0, 0, 0, 0)
+
+  for (const dayStr of uniqueDays) {
+    const day = new Date(`${dayStr}T00:00:00`)
+    const diffDays = Math.round((expected.getTime() - day.getTime()) / 86400000)
+
+    if (diffDays === 0) {
+      streak++
+      expected.setDate(expected.getDate() - 1)
+    } else if (diffDays === 1 && streak === 0) {
+      // Keeps streak alive today if the user logged yesterday but hasn't yet today
+      streak++
+      expected = new Date(day)
+      expected.setDate(expected.getDate() - 1)
+    } else if (diffDays > 1) {
+      const gapDays = diffDays - 1
+      if (freezesUsed + gapDays <= freezesAvailable) {
+        freezesUsed += gapDays
+        streak++
+        expected = new Date(day)
+        expected.setDate(expected.getDate() - 1)
+      } else {
+        break
+      }
+    } else {
+      break
+    }
+  }
+
+  return { streak, freezesUsed }
+}
+
 export default function DashboardPage() {
   const [user, setUser] = useState<any>(null)
   const [profile, setProfile] = useState<Profile | null>(null)
@@ -252,6 +298,12 @@ export default function DashboardPage() {
     item_type: string
     rarity: LootItem['rarity']
   } | null>(null)
+
+  const { streak, freezesUsed } = calculateStreak(
+  workouts,
+  profile?.streak_freezes ?? 0
+)
+const freezesRemaining = Math.max((profile?.streak_freezes ?? 0) - freezesUsed, 0)
 
   const router = useRouter()
 
