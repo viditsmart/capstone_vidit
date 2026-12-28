@@ -30,7 +30,7 @@ interface Profile {
 }
 
 interface Workout {
-  id: string
+  id?: string
   user_id: string
   workout_type: string
   stats_summary: string
@@ -931,7 +931,7 @@ export default function DashboardPage() {
                     <div className="space-y-2.5">
                       {workouts.slice(0, 3).map((w) => (
                         <div
-                          key={w.id}
+                          key={w.id ?? `${w.user_id}-${w.created_at}`}
                           className="flex items-center justify-between bg-slate-950 border border-slate-800 rounded-xl p-3.5"
                         >
                           <div className="flex items-center gap-3.5 min-w-0">
@@ -1075,7 +1075,7 @@ export default function DashboardPage() {
               <div className="space-y-3">
                 {workouts.map((w) => (
                   <div
-                    key={w.id}
+                    key={w.id ?? `${w.user_id}-${w.created_at}`}
                     className="flex items-center justify-between bg-slate-950 border border-slate-800 rounded-xl p-4"
                   >
                     <div>
