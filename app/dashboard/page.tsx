@@ -259,6 +259,7 @@ function calculateStreak(workouts: { created_at: string }[], freezesAvailable: n
 }
 
 export default function DashboardPage() {
+  const [customQuestTitle, setCustomQuestTitle] = useState<string | null>(null)
   const [user, setUser] = useState<any>(null)
   const [profile, setProfile] = useState<Profile | null>(null)
   const [workouts, setWorkouts] = useState<Workout[]>([])
@@ -299,11 +300,8 @@ export default function DashboardPage() {
     rarity: LootItem['rarity']
   } | null>(null)
 
-  const { streak, freezesUsed } = calculateStreak(
-  workouts,
-  profile?.streak_freezes ?? 0
-)
-const freezesRemaining = Math.max((profile?.streak_freezes ?? 0) - freezesUsed, 0)
+  const { streak, freezesUsed } = calculateStreak(workouts,profile?.streak_freezes ?? 0)
+  const freezesRemaining = Math.max((profile?.streak_freezes ?? 0) - freezesUsed, 0)
 
   const router = useRouter()
 
@@ -399,6 +397,44 @@ const freezesRemaining = Math.max((profile?.streak_freezes ?? 0) - freezesUsed, 
     setMetricB(first.metricB)
     setSessionDuration(first.duration)
   }
+
+  const handleUseCoachQuest = (replyText: string) => {
+    const lower = replyText.toLowerCase()
+    const detectedCategory: ActivityCategory =
+      lower.includes('cardio') ||
+      lower.includes('run') ||
+      lower.includes('bike') ||
+      lower.includes('ride')
+        ? 'cardio'
+        : lower.includes('sport') ||
+          lower.includes('basketball') ||
+          lower.includes('soccer') ||
+          lower.includes('sparring')
+        ? 'sports'
+        : lower.includes('hiit') ||
+          lower.includes('mobility') ||
+          lower.includes('stretch') ||
+          lower.includes('core')
+        ? 'conditioning'
+        : 'strength'
+
+    const cleanQuest =
+      replyText
+        .split('\n')
+        .map((line) => line.trim())
+        .find(Boolean)
+        ?.slice(0, 90) || WORKOUT_CATEGORIES[detectedCategory].presets[0].title
+
+    const preset = WORKOUT_CATEGORIES[detectedCategory].presets[0]
+    setCustomQuestTitle(cleanQuest)
+    setWorkoutType(detectedCategory)
+    setSessionTitle(cleanQuest)
+    setMetricA(preset.metricA)
+    setMetricB(preset.metricB)
+    setSessionDuration(preset.duration)
+    setIsCoachModalOpen(false)
+    setIsLogModalOpen(true)
+}
 
   const builtSummary = useMemo(() => {
     return `${sessionTitle} • ${metricA} (${metricB}) • ${sessionDuration}`
@@ -1251,6 +1287,18 @@ const freezesRemaining = Math.max((profile?.streak_freezes ?? 0) - freezesUsed, 
                     }`}
                   >
                     {msg.content || (coachLoading && idx === coachMessages.length - 1 ? 'Thinking...' : '')}
+
+                    {msg.role === 'assistant' && msg.content && !coachLoading && (
+                      <div className="mt-2.5">
+                        <button
+                            type="button"
+                            onClick={() => handleUseCoachQuest(msg.content)}
+                            className="text-xs font-bold px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-slate-950 transition-colors cursor-pointer"
+                          >
+                            Use This Quest →
+                          </button>
+                      </div>
+                    )}
                   </div>
                 </div>
               ))}
